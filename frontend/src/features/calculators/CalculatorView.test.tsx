@@ -106,4 +106,34 @@ describe('CalculatorView Component', () => {
     expect(screen.getByText(/Exclusions/i)).toBeInTheDocument();
     expect(screen.getAllByText(/No Guarantee/i).length).toBeGreaterThanOrEqual(1);
   });
+
+  it('renders 3-way reality check, compounding milestones, goal solver, and inflation toggle', () => {
+    render(<CalculatorView />);
+
+    // 1. Where to Put Your Money (3-way comparison)
+    expect(screen.getByText(/Where to Put Your Money/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Big Bank/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/High-Yield/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/S&P 500 ETF/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Money Left on the Table/i)).toBeInTheDocument();
+
+    // 2. Compounding milestones
+    expect(screen.getByText(/Compounding Tipping Point/i)).toBeInTheDocument();
+    expect(screen.getByText(/Rule of 72 Doubling Clock/i)).toBeInTheDocument();
+
+    // 3. Goal Solver
+    expect(screen.getByText(/Goal Target Solver/i)).toBeInTheDocument();
+    expect(screen.getByText(/Estimated Time to Reach/i)).toBeInTheDocument();
+
+    // Click a different goal chip
+    const goal5kBtn = screen.getByRole('button', { name: /Target goal \$5k/i });
+    fireEvent.click(goal5kBtn);
+    expect(screen.getByText(/Target Goal: \$5,000.00/i)).toBeInTheDocument();
+
+    // 4. Inflation toggle
+    const inflationBtn = screen.getByRole('button', { name: /Adjust for Inflation/i });
+    fireEvent.click(inflationBtn);
+    expect(screen.getByText(/Real Purchasing Power/i)).toBeInTheDocument();
+    expect(screen.getByText(/inflation erosion/i)).toBeInTheDocument();
+  });
 });

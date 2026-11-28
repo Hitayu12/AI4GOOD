@@ -1,10 +1,18 @@
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import LearningView from './LearningView';
+import { loadAuraState } from '../aura/auraService';
 import { Quiz } from '../../api/types';
 import { QuizScoringData } from './content/serverAnswerKeys';
 
 describe('LearningView Component', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it('verifies all 5 topic summaries render in the navigation list', () => {
     render(<LearningView />);
 
@@ -228,5 +236,82 @@ describe('LearningView Component', () => {
     expect(screen.queryByTestId('quiz-score-pct')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Submit Quiz/i })).toBeInTheDocument();
     expect(screen.getByText(/0 of 4 answered/i)).toBeInTheDocument();
+  });
+
+  it('renders only topic grid when initialTopicId is null, and toggles lesson open and closed', () => {
+    render(<LearningView initialTopicId={null} />);
+
+    // Shows 5 topic buttons and welcome guide
+    expect(screen.getByText(/Pick a topic above to begin/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('draft-status-badge')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Submit Quiz/i })).not.toBeInTheDocument();
+
+    // Clicking a topic opens the lesson
+    const cdBtn = screen.getByRole('button', { name: /Certificates of Deposit \(CDs\)/i });
+    fireEvent.click(cdBtn);
+
+    expect(screen.getByTestId('draft-status-badge')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Back to all topics/i })).toBeInTheDocument();
+
+    // Clicking Back to all topics closes the lesson
+    fireEvent.click(screen.getByRole('button', { name: /Back to all topics/i }));
+    expect(screen.getByText(/Pick a topic above to begin/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('draft-status-badge')).not.toBeInTheDocument();
+  });
+
+  it('awards +25 Aura once per unique Quick Check card, ignores wrong answers, dispatches storage events, and isolates storageScope', () => {
+    const storageEventSpy = vi.fn();
+    window.addEventListener('storage', storageEventSpy);
+
+    try {
+      const view = render(<LearningView initialTopicId="cd-basics" storageScope="test-learner" />);
+
+      // Initial aura is 0
+      expect(loadAuraState('test-learner').points).toBe(0);
+
+      // 1. Wrong Quick Check answer does NOT award Aura or dispatch storage event
+      fireEvent.click(screen.getByRole('button', { name: /Yes, it changes every week/i }));
+      expect(screen.getByText(/↺ Try other/i)).toBeInTheDocument();
+      expect(loadAuraState('test-learner').points).toBe(0);
+      expect(storageEventSpy).not.toHaveBeenCalled();
+
+      // 2. Correct Quick Check answer awards +25 Aura and dispatches storage event once
+      const correctBtn = screen.getByRole('button', { name: /Nope — your APY stays locked!/i });
+      fireEvent.click(correctBtn);
+
+      expect(screen.getByText(/✓ \+25 Aura/i)).toBeInTheDocument();
+      expect(loadAuraState('test-learner').points).toBe(25);
+      expect(loadAuraState('test-learner').learningAwards?.['lesson-card:cd-basics:cd-1']).toBe(25);
+      expect(storageEventSpy).toHaveBeenCalledTimes(1);
+
+      // 3. Re-clicking the same correct answer does NOT double-award Aura or fire another storage event
+      fireEvent.click(correctBtn);
+      expect(loadAuraState('test-learner').points).toBe(25);
+      expect(storageEventSpy).toHaveBeenCalledTimes(1);
+
+      // 4. Advancing to card 2 awards another +25 Aura (+50 total) on correct Quick Check
+      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Usually no — it is one lump sum/i }));
+
+      expect(screen.getByText(/✓ \+25 Aura/i)).toBeInTheDocument();
+      expect(loadAuraState('test-learner').points).toBe(50);
+      expect(loadAuraState('test-learner').learningAwards?.['lesson-card:cd-basics:cd-2']).toBe(25);
+      expect(storageEventSpy).toHaveBeenCalledTimes(2);
+
+      // Default/guest storageScope remains isolated and unaffected
+      expect(loadAuraState().points).toBe(0);
+
+      // 5. Aliased topicId normalizes cleanly when crediting a scoped card award
+      view.unmount();
+      render(<LearningView initialTopicId="stocks-basics" storageScope="test-learner" />);
+      fireEvent.click(screen.getByRole('button', { name: /Fractional ownership in the company/i }));
+
+      const finalAura = loadAuraState('test-learner');
+      expect(finalAura.points).toBe(75);
+      expect(finalAura.learningAwards?.['lesson-card:stock-basics:stk-1']).toBe(25);
+      expect(storageEventSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      window.removeEventListener('storage', storageEventSpy);
+    }
   });
 });

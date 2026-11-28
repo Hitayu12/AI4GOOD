@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Card } from '../../components/common/Card';
 import { ApiClient, defaultApiClient } from '../../api/client';
 import { Lesson, LessonSummary, ProgressItem, Quiz, QuizAttemptRequest, QuizAttemptResponse } from '../../api/types';
 import { LESSONS, LESSON_SUMMARIES } from './content/lessonDefinitions';
@@ -19,7 +18,7 @@ import '../home/campaign.css';
 export interface LearningViewProps {
   apiClient?: ApiClient;
   useInternalScoring?: boolean;
-  initialTopicId?: string;
+  initialTopicId?: string | null;
   storageScope?: string;
   quizzes?: Record<string, Quiz>;
   serverAnswerKeys?: Record<string, QuizScoringData>;
@@ -44,14 +43,8 @@ interface MicroCard {
   };
 }
 
-const DUO_3D_BTN =
-  'border-2 border-b-4 rounded-2xl active:border-b-2 active:translate-y-0.5 transition-all font-bold cursor-pointer select-none';
-
-const DUO_GREEN_BTN =
-  'border-2 border-b-4 rounded-2xl border-[#46a302] bg-[#58cc02] hover:bg-[#4ec000] text-white active:border-b-2 active:translate-y-0.5 transition-all font-extrabold cursor-pointer select-none shadow-xs';
-
-const DUO_PURPLE_BTN =
-  'border-2 border-b-4 rounded-2xl border-[#3c2396] bg-[#5637ca] hover:bg-[#492cb5] text-white active:border-b-2 active:translate-y-0.5 transition-all font-extrabold cursor-pointer select-none shadow-xs';
+const FW_BUTTON = 'fw-button cursor-pointer select-none';
+const FW_QUIET = 'fw-quiet cursor-pointer select-none';
 
 function normalizeTopicId(topicId: string): string {
   if (topicId === 'stocks-basics') return 'stock-basics';
@@ -60,13 +53,13 @@ function normalizeTopicId(topicId: string): string {
 }
 
 const TOPIC_VISUALS: Record<string, { icon: string; tone: string }> = {
-  'cd-basics': { icon: '🔒', tone: 'bg-[#eee6ff] text-[#4f32a9]' },
-  'hysa-basics': { icon: '⚡', tone: 'bg-[#e3f3d9] text-[#285137]' },
-  'stock-basics': { icon: '📈', tone: 'bg-[#ffe9da] text-[#7b402a]' },
-  'stocks-basics': { icon: '📈', tone: 'bg-[#ffe9da] text-[#7b402a]' },
-  'etf-basics': { icon: '🧺', tone: 'bg-[#eee6ff] text-[#4f32a9]' },
-  'options-intro': { icon: '⏳', tone: 'bg-[#ffe9da] text-[#7b402a]' },
-  'options-basics': { icon: '⏳', tone: 'bg-[#ffe9da] text-[#7b402a]' },
+  'cd-basics': { icon: '🔒', tone: 'fw-lavender' },
+  'hysa-basics': { icon: '⚡', tone: 'fw-mint' },
+  'stock-basics': { icon: '📈', tone: 'fw-peach' },
+  'stocks-basics': { icon: '📈', tone: 'fw-peach' },
+  'etf-basics': { icon: '🧺', tone: 'fw-lavender' },
+  'options-intro': { icon: '⏳', tone: 'fw-peach' },
+  'options-basics': { icon: '⏳', tone: 'fw-peach' },
 };
 
 const GIRL_MISSIONS: Record<string, { title: string; challenge: string }> = {
@@ -649,23 +642,18 @@ function isQuizProgress(value: unknown): value is Record<string, ProgressItem> {
     && typeof item.latest_score_pct === 'string' && typeof item.best_score_pct === 'string');
 }
 
-const CARD_TONES: Record<MicroCard['tone'], string> = {
-  lavender: 'bg-[#eee6ff] border-[#cbb8f6] text-[#4f32a9]',
-  mint: 'bg-[#e3f3d9] border-[#a7da8f] text-[#285137]',
-  peach: 'bg-[#ffe9da] border-[#f5cdb2] text-[#7b402a]',
-  lime: 'bg-[#ecfccb] border-[#a3e635] text-[#27400d]',
-};
-
 function DuolingoLessonDeck({
   topicId,
   fontSize,
   storageKey,
+  storageScope,
   onTuckUpdate,
   onJumpToQuiz,
 }: {
   topicId: string;
   fontSize: 'normal' | 'large';
   storageKey?: string;
+  storageScope?: string;
   onTuckUpdate: (speech: string) => void;
   onJumpToQuiz: () => void;
 }) {
@@ -674,18 +662,13 @@ function DuolingoLessonDeck({
   const [quickCheckSelections, setQuickCheckSelections] = useState<Record<string, number>>({});
   const [deckCelebrated, setDeckCelebrated] = useState<boolean>(false);
 
-  const [{ understoodMap }, setConceptProgress] = useStoredPractice<ConceptProgress>(storageKey, () => (
+  const [, setConceptProgress] = useStoredPractice<ConceptProgress>(storageKey, () => (
     (storageKey && readPractice(storageKey, isConceptProgress)) || { understoodMap: {}, checkList: [false, false, false] }
   ));
 
   const activeCard = cards[activeCardIdx] || cards[0];
   const cardAnswer = quickCheckSelections[activeCard.id];
   const isCardCorrect = cardAnswer === activeCard.quickCheck.correctIndex;
-  const completedCardsCount = cards.filter((_, idx) => !!understoodMap[idx]).length;
-  const deckProgressPct = Math.max(
-    Math.round(((activeCardIdx + 1) / cards.length) * 100),
-    Math.round((completedCardsCount / cards.length) * 100)
-  );
 
   const selectCard = (idx: number) => {
     soundFx.playTactileClick();
@@ -706,6 +689,17 @@ function DuolingoLessonDeck({
         ...prev,
         understoodMap: { ...prev.understoodMap, [activeCardIdx]: true },
       }));
+
+      // Award +25 Aura for answering this card's quick check correctly (once per card)
+      const currentAura = loadAuraState(storageScope);
+      const awarded = syncLearningAwards(
+        currentAura,
+        { [`lesson-card:${topicId}:${activeCard.id}`]: 25 },
+        storageScope
+      );
+      if (awarded !== currentAura && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('storage'));
+      }
     } else {
       soundFx.playFailureBuzzer();
       onTuckUpdate(`Tuck says: ${activeCard.quickCheck.wrongFeedback}`);
@@ -733,89 +727,46 @@ function DuolingoLessonDeck({
 
   return (
     <div className="space-y-4">
-      {/* Top Duolingo Progress Bar & Step Dots */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-black text-[#222038] flex items-center gap-1.5">
-            <span aria-hidden="true">⚡</span>
-            <span>Card {activeCardIdx + 1} of {cards.length}</span>
+      {/* Native Mission Step Meter */}
+      <div className="fw-step-meter">
+        {cards.map((card, idx) => (
+          <span
+            key={card.id}
+            data-active={idx <= activeCardIdx ? 'true' : undefined}
+            onClick={() => selectCard(idx)}
+            className="cursor-pointer"
+          >
+            {idx + 1}. {card.title}
           </span>
-          <span className="font-extrabold px-2.5 py-0.5 rounded-full bg-[#e8fcd6] text-[#1e4620] border border-[#86efac]">
-            {completedCardsCount}/{cards.length} Mastered
-          </span>
-        </div>
-
-        <div className="h-3 rounded-full bg-slate-100 overflow-hidden border border-slate-200/80">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#58cc02] via-[#76e600] to-[#a3e635] shadow-[0_0_12px_rgba(88,204,2,0.55)] transition-all duration-300"
-            style={{ width: `${deckProgressPct}%` }}
-          />
-        </div>
-
-        {/* Tactile 3D Step Pills */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-          {cards.map((card, idx) => {
-            const isSelected = idx === activeCardIdx;
-            const isDone = !!understoodMap[idx];
-            return (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => selectCard(idx)}
-                className={`px-3 py-2 text-xs text-left flex items-center gap-2 ${DUO_3D_BTN} ${
-                  isSelected
-                    ? 'bg-[#272047] text-white border-[#1b1533] border-b-[#120d24]'
-                    : isDone
-                    ? 'bg-[#e8fcd6] hover:bg-[#d8f8bd] text-[#1e4620] border-[#86efac] border-b-[#58cc02]'
-                    : 'bg-white hover:bg-[#f6f3ff] text-[#222038] border-[#e2ddf0] border-b-[#cfc7e6]'
-                }`}
-              >
-                <span className="text-base shrink-0" aria-hidden="true">
-                  {isDone && !isSelected ? '✅' : card.icon}
-                </span>
-                <span className="truncate">{idx + 1}. {card.title}</span>
-              </button>
-            );
-          })}
-        </div>
+        ))}
       </div>
 
-      {/* Focused Bite-Sized Micro-Card */}
-      <div className="rounded-3xl border-2 border-[#dfd5f8] bg-gradient-to-br from-white via-[#fbfaff] to-[#f4f0fd] p-5 sm:p-6 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-start gap-4">
-          <div
-            className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-b-4 grid place-items-center text-3xl sm:text-4xl shrink-0 ${
-              CARD_TONES[activeCard.tone]
-            }`}
-            aria-hidden="true"
-          >
+      {/* Clean Mission Card */}
+      <div className="fw-panel p-5 sm:p-6 space-y-4 bg-white">
+        <div className="flex items-center gap-3.5">
+          <span className={`fw-tile fw-${activeCard.tone}`} aria-hidden="true">
             {activeCard.icon}
-          </div>
-
-          <div className="space-y-2 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${CARD_TONES[activeCard.tone]}`}>
-                {activeCard.badge}
-              </span>
-              <h4 className="text-lg sm:text-xl font-black tracking-[-0.025em] text-[#222038]">
-                {activeCard.title}
-              </h4>
-            </div>
-
-            <p className={`font-semibold text-[#383354] leading-relaxed ${fontSize === 'large' ? 'text-base sm:text-lg' : 'text-sm sm:text-base'}`}>
-              {activeCard.body}
-            </p>
-
-            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#f3effa] border border-[#d3c2fb] text-xs font-extrabold text-[#4f32a9]">
-              <span aria-hidden="true">🎯</span>
-              <span>Takeaway: {activeCard.takeaway}</span>
-            </div>
+          </span>
+          <div>
+            <span className="fw-kicker">{activeCard.badge}</span>
+            <h4 className="text-xl font-black text-[#222038] tracking-tight">
+              {activeCard.title}
+            </h4>
           </div>
         </div>
 
-        {/* 1-Tap Duolingo Mini-Check */}
-        <div className="rounded-2xl bg-white border-2 border-[#e8e4f1] p-4 space-y-2.5">
-          <p className="text-xs sm:text-sm font-black text-[#222038]">
+        <p className={`fw-body text-[#383354] leading-relaxed ${fontSize === 'large' ? 'text-lg' : 'text-base'}`}>
+          {activeCard.body}
+        </p>
+
+        <div className="fw-feedback fw-lavender text-sm font-semibold flex items-center gap-2">
+          <span aria-hidden="true">🎯</span>
+          <span>Takeaway: {activeCard.takeaway}</span>
+        </div>
+
+        {/* 1-Tap Quick Check */}
+        <div className="pt-2">
+          <p className="text-sm font-bold text-[#222038] mb-2.5">
             {activeCard.quickCheck.prompt}
           </p>
 
@@ -828,18 +779,18 @@ function DuolingoLessonDeck({
                   key={optIdx}
                   type="button"
                   onClick={() => handleQuickCheck(optIdx)}
-                  className={`p-3 text-left text-xs sm:text-sm flex items-center justify-between gap-2 ${DUO_3D_BTN} ${
+                  className={`p-3.5 rounded-xl border text-left text-sm font-semibold flex items-center justify-between gap-2 transition-all ${
                     chosen
                       ? isRightOpt
-                        ? 'bg-[#e8fcd6] border-[#58cc02] border-b-[#46a302] text-[#1e4620]'
-                        : 'bg-[#fff1e6] border-[#f97316] border-b-[#c2410c] text-[#7b402a]'
-                      : 'bg-[#fbfaff] hover:bg-[#f4f0fd] border-[#e2ddf0] border-b-[#cfc7e6] text-[#222038]'
+                        ? 'bg-[#e3f3d9] border-[#a7da8f] text-[#285137]'
+                        : 'bg-[#ffe9da] border-[#f5cdb2] text-[#7b402a]'
+                      : 'bg-white hover:bg-[#f6f3ff] border-[#e8e4f1] text-[#222038]'
                   }`}
                 >
                   <span>{opt}</span>
                   {chosen && (
                     <span className="text-xs font-black shrink-0">
-                      {isRightOpt ? '✓ +25 Aura!' : '↺ Try other'}
+                      {isRightOpt ? '✓ +25 Aura' : '↺ Try other'}
                     </span>
                   )}
                 </button>
@@ -850,10 +801,8 @@ function DuolingoLessonDeck({
           {cardAnswer !== undefined && (
             <div
               role="status"
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border animate-fadeIn ${
-                isCardCorrect
-                  ? 'bg-[#e8fcd6] border-[#86efac] text-[#1e4620]'
-                  : 'bg-[#fff1e6] border-[#fdba74] text-[#7b402a]'
+              className={`fw-feedback mt-2.5 text-xs font-bold ${
+                isCardCorrect ? 'fw-mint' : 'fw-peach'
               }`}
             >
               {isCardCorrect
@@ -863,23 +812,23 @@ function DuolingoLessonDeck({
           )}
         </div>
 
-        {/* Micro-Card Navigation Footer */}
-        <div className="pt-2 border-t border-[#e8e4f1] flex flex-wrap items-center justify-between gap-3">
+        {/* Navigation Footer */}
+        <div className="flex items-center justify-between pt-4 border-t border-[#e8e4f1]">
           <button
             type="button"
             disabled={activeCardIdx === 0}
             onClick={() => selectCard(Math.max(0, activeCardIdx - 1))}
-            className={`px-4 py-2 text-xs bg-white hover:bg-[#f4f0fd] border-[#e2ddf0] border-b-[#cfc7e6] text-[#222038] disabled:opacity-40 disabled:cursor-not-allowed ${DUO_3D_BTN}`}
+            className="fw-quiet text-xs"
           >
-            ← Back
+            ← Previous
           </button>
 
           <button
             type="button"
             onClick={handleNextOrFinish}
-            className={`px-5 py-2.5 text-xs sm:text-sm ${DUO_GREEN_BTN}`}
+            className="fw-button text-xs"
           >
-            {activeCardIdx === cards.length - 1 ? 'Finish Cards 🎉' : 'Got it! Next →'}
+            {activeCardIdx === cards.length - 1 ? 'Finish Lesson 🎉' : 'Next Card →'}
           </button>
         </div>
       </div>
@@ -887,18 +836,18 @@ function DuolingoLessonDeck({
       {deckCelebrated && (
         <div
           role="status"
-          className="p-4 rounded-2xl bg-[#e8fcd6] border-2 border-[#58cc02] text-[#1e4620] flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-scaleUp shadow-xs"
+          className="fw-feedback fw-mint flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
         >
-          <div className="space-y-0.5">
+          <div>
             <p className="text-sm font-black">🎉 Lesson Cards Complete! +150 Aura up for grabs!</p>
-            <p className="text-xs font-bold text-[#285137]">
-              You crushed every concept! Now test what you learned on the Knowledge Check Quiz.
+            <p className="text-xs opacity-90 mt-0.5">
+              You mastered the concepts! Take the Knowledge Check Quiz below to claim your points.
             </p>
           </div>
           <button
             type="button"
             onClick={onJumpToQuiz}
-            className={`px-4 py-2 text-xs whitespace-nowrap ${DUO_GREEN_BTN}`}
+            className="fw-button-lime text-xs whitespace-nowrap"
           >
             Take Mastery Quiz ↓
           </button>
@@ -911,13 +860,17 @@ function DuolingoLessonDeck({
 export function LearningView({
   apiClient = defaultApiClient,
   useInternalScoring,
-  initialTopicId = 'cd-basics',
+  initialTopicId,
   storageScope,
   quizzes = QUIZZES,
   serverAnswerKeys = SERVER_ANSWER_KEYS,
   onProgressUpdate,
 }: LearningViewProps) {
-  const [selectedTopicId, setSelectedTopicId] = useState<string>(() => normalizeTopicId(initialTopicId));
+  const [selectedTopicId, setSelectedTopicId] = useState<string | null>(() => {
+    if (initialTopicId === null) return null;
+    if (initialTopicId === undefined) return 'cd-basics';
+    return normalizeTopicId(initialTopicId);
+  });
   const quizHeading = useRef<HTMLHeadingElement>(null);
   const topicHeading = useRef<HTMLHeadingElement>(null);
 
@@ -968,7 +921,7 @@ export function LearningView({
     return () => { active = false; };
   }, [apiClient, setProgressMap, shouldScoreLocally, storageScope]);
 
-  const normalizedSelectedId = normalizeTopicId(selectedTopicId);
+  const normalizedSelectedId = selectedTopicId ? normalizeTopicId(selectedTopicId) : 'cd-basics';
   const activeLesson: Lesson = LESSONS[normalizedSelectedId] || LESSONS['cd-basics'];
   const activeQuiz: Quiz = quizzes[activeLesson.quiz_id] || quizzes['quiz-cd-basics'];
   const activeProgress: ProgressItem = progressMap[normalizedSelectedId] || {
@@ -981,7 +934,6 @@ export function LearningView({
   };
 
   const completedCount = Object.values(progressMap).filter((p) => p.completed).length;
-  const coursePct = LESSON_SUMMARIES.length > 0 ? Math.round((completedCount / LESSON_SUMMARIES.length) * 100) : 0;
   const girlMission = GIRL_MISSIONS[normalizedSelectedId] || GIRL_MISSIONS['cd-basics'];
   const defaultTuckLine =
     (TOPIC_MICRO_CARDS[normalizedSelectedId]?.[0]?.tuckSays) ||
@@ -1068,6 +1020,8 @@ export function LearningView({
 
       setAttemptResult(response);
 
+      const newScoreNum = parseFloat(response.score_pct) || 0;
+
       if (response.passed) {
         soundFx.playSuccessChord();
         triggerConfetti({ particleCount: 95 });
@@ -1083,6 +1037,7 @@ export function LearningView({
         if (awarded !== currentAura && typeof window !== 'undefined') {
           window.dispatchEvent(new Event('storage'));
         }
+        questTracker.recordQuiz(newScoreNum, storageScope);
       } else {
         soundFx.playFailureBuzzer();
         setTuckSpeechOverride(
@@ -1090,8 +1045,8 @@ export function LearningView({
         );
       }
 
-      setProgressMap((prev) => {
-        const current = prev[normalizedSelectedId] || {
+      const buildNextProgress = (base: Record<string, ProgressItem>) => {
+        const current = base[normalizedSelectedId] || {
           lesson_id: normalizedSelectedId,
           quiz_version: activeQuiz.version,
           attempt_count: 0,
@@ -1100,32 +1055,22 @@ export function LearningView({
           completed: false,
         };
 
-        const newAttemptCount = current.attempt_count + 1;
-        const newLatestScore = response.score_pct;
         const currentBestNum = parseFloat(current.best_score_pct) || 0;
-        const newScoreNum = parseFloat(response.score_pct) || 0;
-        const newBestScore =
-          newScoreNum > currentBestNum ? response.score_pct : current.best_score_pct;
-        const isCompleted = current.completed || response.passed;
-
         const updated: ProgressItem = {
           lesson_id: normalizedSelectedId,
           quiz_version: activeQuiz.version,
-          attempt_count: newAttemptCount,
-          best_score_pct: newBestScore,
-          latest_score_pct: newLatestScore,
-          completed: isCompleted,
+          attempt_count: current.attempt_count + 1,
+          best_score_pct:
+            newScoreNum > currentBestNum ? response.score_pct : current.best_score_pct,
+          latest_score_pct: response.score_pct,
+          completed: current.completed || response.passed,
         };
 
-        const nextMap = { ...prev, [normalizedSelectedId]: updated };
-        onProgressUpdate?.(nextMap);
+        return { ...base, [normalizedSelectedId]: updated };
+      };
 
-        if (response.passed) {
-          questTracker.recordQuiz(newScoreNum, storageScope);
-        }
-
-        return nextMap;
-      });
+      setProgressMap((prev) => buildNextProgress(prev));
+      onProgressUpdate?.(buildNextProgress(progressMap));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to score quiz attempt';
       setValidationError(message);
@@ -1147,636 +1092,585 @@ export function LearningView({
   const progressPercent = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto text-[#222038]">
+    <div className="space-y-6 max-w-7xl mx-auto text-[#222038]">
       <TabOverviewModal
         tab="learning"
         isOpen={isOverviewOpen}
         onClose={() => setIsOverviewOpen(false)}
       />
 
-      {/* Sleek Duolingo Header Bar */}
-      <div className="rounded-3xl border-2 border-[#e8e4f1] bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-[#eee6ff] border-2 border-[#d3c2fb] grid place-items-center text-xl shrink-0" aria-hidden="true">
-            🎓
-          </div>
-          <div>
-            <span className="fw-kicker !text-[10px] block">FutureWorth Academy</span>
-            <h2 className="text-lg sm:text-xl font-black tracking-[-0.03em] text-[#222038]">
-              Financial Education &amp; Learning
-            </h2>
-          </div>
+      {/* Header matching Mission Map */}
+      <header className="fw-section-heading">
+        <div>
+          <p className="fw-kicker">Financial Education &amp; Learning</p>
+          <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-[#17122e]">
+            Lessons
+          </h1>
         </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <span
-            className={`text-xs font-extrabold px-3.5 py-2 rounded-2xl border-2 ${
-              completedCount === LESSON_SUMMARIES.length
-                ? 'bg-[#e8fcd6] text-[#1e4620] border-[#58cc02]'
-                : 'bg-[#f4f0fd] text-[#4f32a9] border-[#dfd5f8]'
-            }`}
-          >
+        <div className="flex items-center gap-2">
+          <span className="fw-meta">
             Completed: {completedCount} of {LESSON_SUMMARIES.length} Topics
           </span>
-
           <button
             type="button"
             onClick={() => setIsOverviewOpen(true)}
             aria-label="What is Learn Tab?"
-            className={`px-3.5 py-2 text-xs bg-white hover:bg-[#f4f0fd] border-[#e2ddf0] border-b-[#cfc7e6] text-[#222038] ${DUO_3D_BTN}`}
+            className={FW_QUIET}
           >
             💡 Guide
           </button>
-
-          <button
-            type="button"
-            onClick={scrollToQuiz}
-            className={`px-4 py-2 text-xs ${DUO_GREEN_BTN}`}
-          >
-            Jump to Quiz ↓
-          </button>
         </div>
-      </div>
+      </header>
 
-      {/* Main Grid: Tactile Duolingo Lesson Path + Interactive Stage */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Navigation List of all 5 topics */}
-        <nav
-          aria-label="Topics Navigation"
-          className="lg:col-span-4 rounded-3xl border-2 border-[#e8e4f1] bg-white p-4 shadow-xs space-y-3.5"
+      {/* Mission Grid: 5 Topics matching the 3-column Mission Map */}
+      <nav aria-label="Topics Navigation">
+        <ol className="fw-mission-grid" role="list">
+          {LESSON_SUMMARIES.map((topic: LessonSummary, idx: number) => {
+            const isSelected = selectedTopicId !== null && topic.id === normalizedSelectedId;
+            const isDone = progressMap[topic.id]?.completed;
+            const visual = TOPIC_VISUALS[topic.id] || { icon: '◈', tone: 'fw-lavender' };
+
+            return (
+              <li key={topic.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectTopic(topic.id);
+                    topicHeading.current?.focus({ preventScroll: true });
+                    topicHeading.current?.scrollIntoView?.({ block: 'center' });
+                  }}
+                  aria-current={isSelected ? 'page' : undefined}
+                  className={`fw-panel fw-mission-tile transition-all ${
+                    isSelected ? 'ring-2 ring-[#7c5bea] shadow-sm bg-[#faf8ff]' : ''
+                  }`}
+                >
+                  <span className={`fw-tile ${visual.tone}`} aria-hidden="true">
+                    {visual.icon}
+                  </span>
+                  <span className="fw-mission-copy">
+                    <small>Unit {idx + 1} · {topic.topic}</small>
+                    <strong>{topic.title}</strong>
+                  </span>
+                  <span
+                    className="fw-mission-indicator"
+                    aria-label={isDone ? 'Completed' : isSelected ? 'Active' : undefined}
+                  >
+                    {isDone ? '✓' : <span aria-hidden="true">▶</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
+
+      {!selectedTopicId ? (
+        <section
+          aria-label="Topic Selection Guide"
+          className="fw-panel p-6 sm:p-8 flex flex-col sm:flex-row items-center gap-5 bg-gradient-to-r from-[#faf8ff] to-[#f4fde8]"
         >
-          <div className="px-1 flex items-center justify-between gap-2">
-            <div>
-              <span className="fw-kicker block">Lesson Path</span>
-              <span className="text-base font-black tracking-[-0.025em] text-[#222038]">
-                Pick a Bite-Sized Skill
-              </span>
-            </div>
-            <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#e8fcd6] text-[#1e4620] border border-[#86efac]">
-              {completedCount}/{LESSON_SUMMARIES.length}
+          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-[#dfd5f8] grid place-items-center p-2 shrink-0">
+            <Tuck className="w-full h-full object-contain" />
+          </div>
+          <div className="min-w-0 flex-1 text-center sm:text-left">
+            <span className="fw-kicker !text-xs text-[#5637ca]">Interactive Learning Units</span>
+            <h2 className="text-xl sm:text-2xl font-black text-[#222038] tracking-tight mt-0.5">
+              Pick a topic above to begin
+            </h2>
+            <p className="text-xs sm:text-sm text-[#4b4563] leading-relaxed mt-1 max-w-2xl">
+              Select any unit card above to open its interactive lesson deck, follow Coach Tuck’s bite-sized pro tips, and test your skills with a knowledge check quiz to earn <strong>+150 Aura</strong>!
+            </p>
+          </div>
+        </section>
+      ) : (
+        <>
+          {/* Back button and current unit breadcrumb */}
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playTactileClick();
+                setSelectedTopicId(null);
+              }}
+              className="fw-quiet text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              aria-label="Back to all topics"
+            >
+              <span>←</span> <span>Back to all topics</span>
+            </button>
+            <span className="text-xs font-bold text-[#615d76]">
+              Viewing Unit {LESSON_SUMMARIES.findIndex((s) => s.id === normalizedSelectedId) + 1} of {LESSON_SUMMARIES.length} · {activeLesson.title}
             </span>
           </div>
 
-          <div className="h-3 rounded-full bg-slate-100 overflow-hidden border border-slate-200/80">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#58cc02] to-[#a3e635] shadow-[0_0_10px_rgba(88,204,2,0.5)] transition-all duration-300"
-              style={{ width: `${coursePct}%` }}
-            />
-          </div>
-
-          <ul className="space-y-2.5" role="list">
-            {LESSON_SUMMARIES.map((topic: LessonSummary, idx: number) => {
-              const isSelected = topic.id === normalizedSelectedId;
-              const isDone = progressMap[topic.id]?.completed;
-              const visual = TOPIC_VISUALS[topic.id] || { icon: '◈', tone: 'bg-[#eee6ff] text-[#4f32a9]' };
-
-              return (
-                <li key={topic.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleSelectTopic(topic.id);
-                      topicHeading.current?.focus({ preventScroll: true });
-                      topicHeading.current?.scrollIntoView?.({ block: 'center' });
-                    }}
-                    aria-current={isSelected ? 'page' : undefined}
-                    className={`w-full text-left px-3.5 py-3 text-sm flex items-center justify-between gap-2.5 ${DUO_3D_BTN} ${
-                      isSelected
-                        ? 'bg-[#272047] border-[#1b1533] border-b-[#120d24] text-white'
-                        : isDone
-                        ? 'bg-[#f4fde8] hover:bg-[#e8fcd6] border-[#86efac] border-b-[#58cc02] text-[#1e4620]'
-                        : 'bg-[#fbfaff] hover:bg-[#f4f0fd] border-[#e2ddf0] border-b-[#cfc7e6] text-[#222038]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <span
-                        className={`w-10 h-10 rounded-xl grid place-items-center text-lg shrink-0 ${
-                          isSelected ? 'bg-[#3d3270] text-[#dbfb84]' : visual.tone
-                        }`}
-                        aria-hidden="true"
-                      >
-                        {visual.icon}
-                      </span>
-                      <div className="flex min-w-0 flex-col">
-                        <span className="font-extrabold truncate leading-snug">{topic.title}</span>
-                        <span
-                          className={`text-xs font-bold ${
-                            isSelected ? 'text-[#dbfb84]' : 'text-[#615d76]'
-                          }`}
-                        >
-                          Unit {idx + 1} · {topic.topic}
-                        </span>
-                      </div>
-                    </div>
-
-                    {isDone && (
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
-                          isSelected
-                            ? 'bg-[#dbfb84] text-[#272047]'
-                            : 'bg-[#58cc02] text-white'
-                        }`}
-                        title="Topic Completed"
-                      >
-                        ✓ Done
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        {/* Content Area: Character Duo + Micro-Cards + Widgets + Quiz */}
-        <div className="lg:col-span-8 space-y-5">
-          {/* Tuck & Girl Character Guide Strip */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {/* Girl Character Mission Challenge */}
+          {/* Maya & Tuck Study Companions (Clean .fw-panel) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Maya Story Prompt */}
             <section
               aria-label="Maya Mission Challenge"
-              className="rounded-3xl border-2 border-[#fcd34d] bg-gradient-to-br from-[#fffbeb] to-[#fef3c7]/60 p-4 flex items-center gap-3.5 shadow-xs"
+              className="fw-panel p-4 flex items-center gap-3.5 bg-gradient-to-r from-[#fffcf2] to-[#fffdfa]"
             >
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-b-4 border-amber-500 bg-[#272047] shrink-0 shadow-xs">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border border-[#edd78a] bg-[#272047] shrink-0">
                 <img
                   src={paydayCover}
                   alt="Maya introducing the mission challenge"
                   className="w-full h-full object-cover object-[74%_18%] scale-125"
                 />
               </div>
-
-              <div className="relative flex-1 rounded-2xl bg-white border-2 border-amber-300 px-3.5 py-2.5 shadow-2xs">
-                <span
-                  aria-hidden="true"
-                  className="hidden sm:block absolute -left-2 top-5 w-3.5 h-3.5 rotate-45 bg-white border-l-2 border-b-2 border-amber-300"
-                />
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
+              <div className="min-w-0 flex-1">
+                <p className="fw-kicker !text-[10px] text-[#8c6700] mb-0.5">
                   🎯 {girlMission.title}
-                </span>
-                <p className="text-xs font-bold text-[#222038] leading-snug mt-0.5">
+                </p>
+                <p className="text-xs sm:text-sm font-semibold text-[#222038] leading-snug">
                   &ldquo;{girlMission.challenge}&rdquo;
                 </p>
               </div>
             </section>
 
-            {/* Tuck Speech Bubble Companion */}
+            {/* Coach Tuck Advice */}
             <section
               aria-label="Tuck's Study Companion"
-              className="rounded-3xl border-2 border-[#d3c2fb] bg-gradient-to-br from-[#f5f0ff] to-[#f2fde5] p-4 flex items-center gap-3.5 shadow-xs"
+              className="fw-panel p-4 flex items-center gap-3.5 bg-gradient-to-r from-[#f7f3ff] to-[#f5faff]"
             >
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border-2 border-b-4 border-[#b79cf7] grid place-items-center p-1.5 shrink-0 shadow-xs">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white border border-[#dfd5f8] grid place-items-center p-1 shrink-0">
                 <Tuck className="w-full h-full object-contain" />
               </div>
-
-              <div className="relative flex-1 rounded-2xl bg-white border-2 border-[#cbb8f6] px-3.5 py-2.5 shadow-2xs">
-                <span
-                  aria-hidden="true"
-                  className="hidden sm:block absolute -left-2 top-5 w-3.5 h-3.5 rotate-45 bg-white border-l-2 border-b-2 border-[#cbb8f6]"
-                />
-                <span className="text-[10px] font-black uppercase tracking-wider text-[#5637ca] block">
+              <div className="min-w-0 flex-1">
+                <p className="fw-kicker !text-[10px] text-[#5637ca] mb-0.5">
                   🐾 Coach Tuck
-                </span>
-                <p className="text-xs font-bold text-[#222038] leading-snug mt-0.5">
+                </p>
+                <p className="text-xs sm:text-sm font-semibold text-[#222038] leading-snug">
                   {activeTuckSpeech}
                 </p>
               </div>
             </section>
           </div>
 
-          {/* Main Duolingo Lesson Stage */}
-          <Card className="!rounded-3xl border-2 border-[#e8e4f1] shadow-xs bg-white p-5 sm:p-6 space-y-5">
-            {/* Header row with badges, level 3 heading, and tactile mode pills */}
-            <div className="space-y-3.5 border-b border-[#e8e4f1] pb-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-[#eee6ff] text-[#4f32a9] border border-[#dfd5f8]">
-                    {activeLesson.topic}
-                  </span>
-                  <span
-                    data-testid="draft-status-badge"
-                    className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1 rounded-full bg-[#ffe9da] text-[#7b402a] border border-[#f5cdb2]"
-                  >
-                    Draft Content - Pending Review
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  title="Toggle larger reading font size"
-                  aria-pressed={fontSize === 'large'}
-                  onClick={() => setFontSize((f) => (f === 'normal' ? 'large' : 'normal'))}
-                  className={`px-3 py-1.5 text-xs bg-white hover:bg-[#f4f0fd] border-[#e2ddf0] border-b-[#cfc7e6] text-[#222038] ${DUO_3D_BTN}`}
-                >
-                  {fontSize === 'normal' ? 'Aa+' : 'Aa-'}
-                </button>
-              </div>
-
-              <h3
-                ref={topicHeading}
-                tabIndex={-1}
-                className="text-2xl sm:text-3xl font-black tracking-[-0.035em] text-[#222038]"
-              >
-                {activeLesson.title}
-              </h3>
-
-              {/* Two-Step Journey Stepper: Lesson First, Quiz After */}
-              <nav aria-label="Lesson Progress Steps" className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[#f3effa] border-2 border-[#e8e4f1]">
-                <button
-                  type="button"
-                  onClick={scrollToLesson}
-                  className="py-2 px-3 rounded-xl text-xs font-black bg-[#272047] text-[#dbfb84] shadow-xs flex items-center justify-center gap-2 border border-[#1b1533] active:translate-y-0.5 transition-all select-none"
-                >
-                  <span>📖 Step 1: Interactive Lesson</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={scrollToQuiz}
-                  className="py-2 px-3 rounded-xl text-xs font-black bg-white hover:bg-[#f6f3ff] text-[#4f32a9] flex items-center justify-center gap-2 border border-[#e8e4f1] active:translate-y-0.5 transition-all select-none"
-                >
-                  <span>🎯 Step 2: Knowledge Check Quiz</span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#dbfb84] text-[#272047] font-black">+150 Aura</span>
-                </button>
-              </nav>
-            </div>
-
-            {/* STEP 1: Focused Duolingo Interactive Micro-Cards */}
-            <div className="space-y-5">
-              <DuolingoLessonDeck
-                key={normalizedSelectedId}
-                topicId={normalizedSelectedId}
-                fontSize={fontSize}
-                storageKey={storageScope && `concepts:${storageScope}:${normalizedSelectedId}`}
-                onTuckUpdate={(speech) => setTuckSpeechOverride(speech)}
-                onJumpToQuiz={scrollToQuiz}
-              />
-
-              {/* Collapsed Deep-Dive Reference Textbook & Primary Sources */}
-              <details className="rounded-2xl border-2 border-[#e8e4f1] bg-[#fbfaff] p-4 text-xs group">
-                <summary className="font-extrabold cursor-pointer text-[#4f32a9] select-none flex items-center justify-between">
-                  <span className="flex items-center gap-2">
-                    <span>📖</span>
-                    <span>Deep-Dive Reference Textbook &amp; Official Sources (Optional)</span>
-                  </span>
-                  <span className="text-[11px] font-bold text-[#7257e0]">Click to expand</span>
-                </summary>
-
-                <div className="mt-3 pt-3 border-t border-[#e8e4f1] space-y-4">
-                  <div className={`space-y-4 ${fontSize === 'large' ? 'text-base' : 'text-sm'}`}>
-                    {fullGuideSections.map((section, idx) => (
-                      <div key={idx} className="space-y-1">
-                        <h4 className="font-black text-[#222038]">{section.title}</h4>
-                        {renderSectionLines(section.lines)}
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Authoritative Sources */}
-                  <div className="border-t border-[#e8e4f1] pt-3.5">
-                    <h4 className="fw-kicker mb-2">Authoritative Primary Sources</h4>
-                    <ul className="space-y-1 text-xs" aria-label="Authoritative Source Links">
-                      {activeLesson.source_links.map((link, idx) => (
-                        <li key={idx}>
-                          <a
-                            href={link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#4f32a9] hover:text-[#272047] hover:underline font-medium break-all inline-flex items-center gap-1.5 transition-colors"
-                          >
-                            <span className="text-[#7257e0] text-[10px]" aria-hidden="true">↗</span>
-                            <span>{link}</span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </details>
-            </div>
-          </Card>
-
-          {/* STEP 2 DIVIDER */}
-          <div className="pt-2 flex items-center gap-3">
-            <div className="h-0.5 bg-[#dfd5f8] flex-1" />
-            <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#272047] text-white shadow-xs">
-              <span className="text-sm">🎯</span>
-              <span className="text-xs font-black tracking-wider uppercase">Step 2 · Knowledge Check Quiz</span>
-            </div>
-            <div className="h-0.5 bg-[#dfd5f8] flex-1" />
-          </div>
-
-          {/* Topic Progress Summary */}
-          <div className="rounded-3xl border-2 border-[#e8e4f1] bg-white p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="w-10 h-10 rounded-2xl bg-[#e8fcd6] border border-[#86efac] grid place-items-center text-lg" aria-hidden="true">
-                🏆
+      {/* Active Lesson Player Card */}
+      <article className="fw-panel fw-player-card space-y-6">
+        {/* Header row with topic info and controls */}
+        <div className="space-y-3.5 border-b border-[#e8e4f1] pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="fw-kicker !text-xs px-2.5 py-1 rounded-md bg-[#eee6ff] text-[#4f32a9]">
+                {activeLesson.topic}
               </span>
-              <div>
-                <h4 className="text-sm font-black text-[#222038]">Topic Progress Summary</h4>
-                <p className="text-xs text-[#615d76]">Score 80%+ to master this skill.</p>
-              </div>
+              <span
+                data-testid="draft-status-badge"
+                className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-md bg-[#ffe9da] text-[#7b402a]"
+              >
+                Draft Content - Pending Review
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <div className="bg-[#f6f3ff] px-3 py-1.5 rounded-xl border border-[#e8e4f1]">
-                <span className="text-[#615d76] font-medium">Attempts: </span>
-                <span data-testid="progress-attempts" className="font-black text-[#222038] tabular-nums">
-                  {activeProgress.attempt_count}
-                </span>
+            <button
+              type="button"
+              title="Toggle larger reading font size"
+              aria-pressed={fontSize === 'large'}
+              onClick={() => setFontSize((f) => (f === 'normal' ? 'large' : 'normal'))}
+              className={FW_QUIET}
+            >
+              {fontSize === 'normal' ? 'Aa+' : 'Aa-'}
+            </button>
+          </div>
+
+          <h3
+            ref={topicHeading}
+            tabIndex={-1}
+            className="text-2xl sm:text-3xl font-black tracking-tight text-[#17122e]"
+          >
+            {activeLesson.title}
+          </h3>
+
+          {/* Stepper Navigation: Step 1 vs Step 2 */}
+          <nav aria-label="Lesson Progress Steps" className="grid grid-cols-2 gap-2 p-1.5 rounded-xl bg-[#f3effa]">
+            <button
+              type="button"
+              onClick={scrollToLesson}
+              className="py-2 px-3 rounded-lg text-xs sm:text-sm font-bold bg-[#272047] text-[#dbfb84] flex items-center justify-center gap-2 transition-all cursor-pointer select-none"
+            >
+              <span>📖 Step 1: Interactive Lesson</span>
+            </button>
+            <button
+              type="button"
+              onClick={scrollToQuiz}
+              className="py-2 px-3 rounded-lg text-xs sm:text-sm font-bold bg-white hover:bg-[#f6f3ff] text-[#4f32a9] flex items-center justify-center gap-2 border border-[#e8e4f1] transition-all cursor-pointer select-none"
+            >
+              <span>🎯 Step 2: Knowledge Check Quiz</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#dbfb84] text-[#272047] font-black">
+                +150 Aura
+              </span>
+            </button>
+          </nav>
+        </div>
+
+        {/* STEP 1: Interactive Lesson Cards */}
+        <div className="space-y-5">
+          <DuolingoLessonDeck
+            key={normalizedSelectedId}
+            topicId={normalizedSelectedId}
+            fontSize={fontSize}
+            storageKey={storageScope && `concepts:${storageScope}:${normalizedSelectedId}`}
+            storageScope={storageScope}
+            onTuckUpdate={(speech) => setTuckSpeechOverride(speech)}
+            onJumpToQuiz={scrollToQuiz}
+          />
+
+          {/* Reference Textbook & Primary Sources */}
+          <details className="rounded-xl border border-[#e8e4f1] bg-[#fbfaff] p-4 text-xs group">
+            <summary className="font-bold cursor-pointer text-[#5637ca] select-none flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <span>📖</span>
+                <span>Deep-Dive Reference Textbook &amp; Official Sources (Optional)</span>
+              </span>
+              <span className="text-[11px] font-semibold text-[#7c5bea]">Click to expand</span>
+            </summary>
+
+            <div className="mt-3 pt-3 border-t border-[#e8e4f1] space-y-4">
+              <div className={`space-y-4 ${fontSize === 'large' ? 'text-base' : 'text-sm'}`}>
+                {fullGuideSections.map((section, idx) => (
+                  <div key={idx} className="space-y-1">
+                    <h4 className="font-black text-[#222038]">{section.title}</h4>
+                    {renderSectionLines(section.lines)}
+                  </div>
+                ))}
               </div>
-              <div className="bg-[#f6f3ff] px-3 py-1.5 rounded-xl border border-[#e8e4f1]">
-                <span className="text-[#615d76] font-medium">Latest: </span>
-                <span data-testid="progress-latest" className="font-black text-[#222038] tabular-nums">
-                  {activeProgress.latest_score_pct}%
-                </span>
+
+              {/* Authoritative Sources */}
+              <div className="border-t border-[#e8e4f1] pt-3.5">
+                <h4 className="fw-kicker mb-2">Authoritative Primary Sources</h4>
+                <ul className="space-y-1 text-xs" aria-label="Authoritative Source Links">
+                  {activeLesson.source_links.map((link, idx) => (
+                    <li key={idx}>
+                      <a
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#5637ca] hover:underline font-medium break-all inline-flex items-center gap-1.5"
+                      >
+                        <span className="text-[#7c5bea] text-[10px]" aria-hidden="true">↗</span>
+                        <span>{link}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <div className="bg-[#f6f3ff] px-3 py-1.5 rounded-xl border border-[#e8e4f1]">
-                <span className="text-[#615d76] font-medium">Best: </span>
-                <span data-testid="progress-best" className="font-black text-[#222038] tabular-nums">
-                  {activeProgress.best_score_pct}%
-                </span>
-              </div>
-              {activeProgress.completed ? (
-                <span className="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-extrabold bg-[#e8fcd6] text-[#1e4620] border border-[#58cc02]">
-                  ✓ Completed (80%+ Passed)
-                </span>
-              ) : (
-                <span className="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-bold bg-[#f3effa] text-[#615d76] border border-[#e8e4f1]">
-                  Not Completed
-                </span>
-              )}
+            </div>
+          </details>
+        </div>
+
+        {/* STEP 2 DIVIDER */}
+        <div className="pt-4 flex items-center gap-3">
+          <div className="h-px bg-[#e8e4f1] flex-1" />
+          <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#272047] text-white text-xs font-bold uppercase tracking-wider">
+            <span>🎯</span>
+            <span>Step 2 · Knowledge Check Quiz</span>
+          </div>
+          <div className="h-px bg-[#e8e4f1] flex-1" />
+        </div>
+
+        {/* Topic Progress Summary */}
+        <div className="fw-panel p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#faf8ff]">
+          <div className="flex items-center gap-3">
+            <span className="fw-tile fw-mint" aria-hidden="true">
+              🏆
+            </span>
+            <div>
+              <h4 className="text-sm font-bold text-[#222038]">Topic Progress Summary</h4>
+              <p className="text-xs text-[#615d76]">Score 80%+ to master this skill.</p>
             </div>
           </div>
 
-          {/* Knowledge Check Quiz Module */}
-          <Card className="!rounded-3xl border-2 border-[#e8e4f1] shadow-xs bg-white p-5 sm:p-6 space-y-5">
-            <div className="space-y-3 border-b border-[#e8e4f1] pb-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <span className="fw-kicker block">Mastery Check</span>
-                  <h3
-                    ref={quizHeading}
-                    tabIndex={-1}
-                    className="text-lg sm:text-xl font-black tracking-[-0.03em] text-[#222038] mt-0.5"
-                  >
-                    Knowledge Check Quiz
-                  </h3>
-                  <p className="text-xs text-[#615d76] mt-0.5">
-                    {activeQuiz.questions.length} quick questions • Score 80%+ for +150 Aura!
-                  </p>
-                </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="bg-white px-3 py-1.5 rounded-lg border border-[#e8e4f1]">
+              <span className="text-[#615d76] font-medium">Attempts: </span>
+              <span data-testid="progress-attempts" className="font-bold text-[#222038] tabular-nums">
+                {activeProgress.attempt_count}
+              </span>
+            </div>
+            <div className="bg-white px-3 py-1.5 rounded-lg border border-[#e8e4f1]">
+              <span className="text-[#615d76] font-medium">Latest: </span>
+              <span data-testid="progress-latest" className="font-bold text-[#222038] tabular-nums">
+                {activeProgress.latest_score_pct}%
+              </span>
+            </div>
+            <div className="bg-white px-3 py-1.5 rounded-lg border border-[#e8e4f1]">
+              <span className="text-[#615d76] font-medium">Best: </span>
+              <span data-testid="progress-best" className="font-bold text-[#222038] tabular-nums">
+                {activeProgress.best_score_pct}%
+              </span>
+            </div>
+            {activeProgress.completed ? (
+              <span className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-[#e3f3d9] text-[#285137]">
+                ✓ Completed (80%+ Passed)
+              </span>
+            ) : (
+              <span className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-[#f3effa] text-[#615d76]">
+                Not Completed
+              </span>
+            )}
+          </div>
+        </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-[#eee6ff] text-[#4f32a9] border border-[#dfd5f8]">
-                    Pass: 80%
-                  </span>
-                  <span className="text-xs font-mono font-extrabold px-3 py-1 rounded-full bg-[#272047] text-[#dbfb84] tabular-nums">
-                    {answeredCount}/{totalQuestions} Answered ({progressPercent}%)
-                  </span>
-                </div>
-              </div>
-
-              {/* Duolingo Glowing Progress Bar */}
-              <div className="h-3 rounded-full bg-slate-100 overflow-hidden border border-slate-200/80">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#58cc02] via-[#76e600] to-[#a3e635] shadow-[0_0_12px_rgba(88,204,2,0.55)] transition-all duration-300"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
+        {/* Knowledge Check Quiz Form */}
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#e8e4f1] pb-3">
+            <div>
+              <span className="fw-kicker">Mastery Check</span>
+              <h3
+                ref={quizHeading}
+                tabIndex={-1}
+                className="text-lg sm:text-xl font-black tracking-tight text-[#17122e]"
+              >
+                Knowledge Check Quiz
+              </h3>
+              <p className="text-xs text-[#615d76]">
+                {activeQuiz.questions.length} quick questions • Score 80%+ for +150 Aura!
+              </p>
             </div>
 
-            {/* Validation Alert */}
-            {validationError && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#eee6ff] text-[#4f32a9]">
+                Pass: 80%
+              </span>
+              <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-md bg-[#272047] text-[#dbfb84] tabular-nums">
+                {answeredCount}/{totalQuestions} Answered ({progressPercent}%)
+              </span>
+            </div>
+          </div>
+
+          {/* Validation Alert */}
+          {validationError && (
+            <div
+              role="alert"
+              className="fw-feedback fw-peach text-sm font-bold flex items-center justify-between"
+            >
+              <span>⚠️ {validationError}</span>
+            </div>
+          )}
+
+          {/* Attempt Result Banner */}
+          {attemptResult ? (
+            <div className="space-y-5">
               <div
                 role="alert"
-                className="p-4 rounded-2xl bg-[#ffe9da] border-2 border-[#f97316] text-[#7b402a] text-sm font-bold flex items-center justify-between animate-fadeIn"
+                data-testid="quiz-result-banner"
+                className={`p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 ${
+                  attemptResult.passed
+                    ? 'bg-[#e3f3d9] border-[#a7da8f] text-[#285137]'
+                    : 'bg-[#ffe9da] border-[#f5cdb2] text-[#7b402a]'
+                }`}
               >
-                <span>⚠️ {validationError}</span>
-              </div>
-            )}
-
-            {/* Attempt Result Banner & Feedback */}
-            {attemptResult ? (
-              <div className="space-y-5 animate-fadeIn">
-                <div
-                  role="alert"
-                  data-testid="quiz-result-banner"
-                  className={`p-5 rounded-3xl border-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 ${
-                    attemptResult.passed
-                      ? 'bg-[#e8fcd6] border-[#58cc02] text-[#1e4620]'
-                      : 'bg-[#ffe9da] border-[#f97316] text-[#7b402a]'
-                  }`}
-                >
-                  <div className="flex items-start gap-3.5">
-                    <div className="w-14 h-14 rounded-2xl bg-white border-2 border-current/20 grid place-items-center p-1 shrink-0">
-                      <Tuck className="w-full h-full object-contain" />
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-lg font-black">
-                          {attemptResult.passed ? '🎉 Passed!' : '⚠️ Needs Review'}
-                        </span>
-                        <span className="text-xs px-2.5 py-0.5 rounded-full font-extrabold bg-white/85">
-                          {attemptResult.passed ? 'Status: Passed' : 'Status: Failed'}
-                        </span>
-                        {attemptResult.passed && (
-                          <span className="text-xs px-3 py-0.5 rounded-full font-black bg-[#58cc02] text-white shadow-xs">
-                            +150 Aura!
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs font-bold">
-                        {attemptResult.passed
-                          ? 'Congratulations! You achieved at least the 80% passing threshold.'
-                          : 'You did not achieve the required 80% passing threshold. Review the explanations below and try again.'}
-                      </p>
-                    </div>
+                <div className="flex items-start gap-3.5">
+                  <div className="w-12 h-12 rounded-xl bg-white border border-current/20 grid place-items-center p-1 shrink-0">
+                    <Tuck className="w-full h-full object-contain" />
                   </div>
-
-                  <div className="text-right sm:border-l-2 sm:pl-6 border-current/15">
-                    <div data-testid="quiz-score-pct" className="text-3xl font-black font-mono tabular-nums">
-                      {attemptResult.score_pct}%
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-lg font-black">
+                        {attemptResult.passed ? '🎉 Passed!' : '⚠️ Needs Review'}
+                      </span>
+                      <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-white/80">
+                        {attemptResult.passed ? 'Status: Passed' : 'Status: Failed'}
+                      </span>
+                      {attemptResult.passed && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-[#285137] text-white">
+                          +150 Aura!
+                        </span>
+                      )}
                     </div>
-                    <div data-testid="quiz-correct-count" className="text-xs font-extrabold opacity-90">
-                      {attemptResult.correct} of {attemptResult.total} correct
-                    </div>
+                    <p className="text-xs font-medium">
+                      {attemptResult.passed
+                        ? 'Congratulations! You achieved at least the 80% passing threshold.'
+                        : 'You did not achieve the required 80% passing threshold. Review the explanations below and try again.'}
+                    </p>
                   </div>
                 </div>
 
-                {/* Explanations */}
-                <div className="space-y-3">
-                  <h4 className="fw-kicker">Detailed Explanations</h4>
-                  {activeQuiz.questions.map((question, qIdx) => {
-                    const feedbackItem = attemptResult.feedback.find(
-                      (f) => f.question_id === question.id
-                    );
-                    const isCorrect = feedbackItem?.correct ?? false;
-                    const selectedOptId = selectedAnswers[question.id];
-                    const selectedOption = question.options.find((o) => o.id === selectedOptId);
-
-                    return (
-                      <div
-                        key={question.id}
-                        className={`p-4 rounded-2xl border-2 transition-all space-y-2 ${
-                          isCorrect
-                            ? 'bg-[#f4fde8] border-[#86efac]'
-                            : 'bg-[#fff1e6] border-[#fdba74]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-extrabold text-[#222038]">
-                            {qIdx + 1}. {question.prompt}
-                          </p>
-                          <span
-                            className={`shrink-0 text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
-                              isCorrect
-                                ? 'bg-[#58cc02] text-white'
-                                : 'bg-[#f97316] text-white'
-                            }`}
-                          >
-                            {isCorrect ? '✓ Correct' : '✗ Incorrect'}
-                          </span>
-                        </div>
-
-                        <p className="text-xs text-[#615d76]">
-                          <span className="font-bold text-[#222038]">Your selection: </span>
-                          {selectedOption?.text || 'None'}
-                        </p>
-
-                        <div className="p-3 rounded-xl bg-white border border-[#e8e4f1] text-xs text-[#383354]">
-                          <span className="font-extrabold text-[#222038]">Explanation: </span>
-                          {feedbackItem?.explanation || 'No explanation provided.'}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="pt-3 border-t border-[#e8e4f1] flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleRetryQuiz}
-                    className={`w-full sm:w-auto px-6 py-3 text-sm ${DUO_PURPLE_BTN}`}
-                  >
-                    Retry Quiz
-                  </button>
+                <div className="text-right sm:border-l sm:pl-6 border-current/15">
+                  <div data-testid="quiz-score-pct" className="text-3xl font-black font-mono tabular-nums">
+                    {attemptResult.score_pct}%
+                  </div>
+                  <div data-testid="quiz-correct-count" className="text-xs font-bold opacity-90">
+                    {attemptResult.correct} of {attemptResult.total} correct
+                  </div>
                 </div>
               </div>
-            ) : (
-              /* Duolingo-Style Tactile Quiz Questions Form */
-              <form onSubmit={handleSubmitQuiz} className="space-y-5">
+
+              {/* Explanations */}
+              <div className="space-y-3">
+                <h4 className="fw-kicker">Detailed Explanations</h4>
                 {activeQuiz.questions.map((question, qIdx) => {
-                  const promptId = `prompt-${question.id}`;
-                  const hintText =
-                    TOPIC_QUIZ_HINTS[activeQuiz.id]?.[question.id] ?? QUIZ_HINTS[question.id];
-                  const isHintOpen = !!openHints[question.id];
+                  const feedbackItem = attemptResult.feedback.find(
+                    (f) => f.question_id === question.id
+                  );
+                  const isCorrect = feedbackItem?.correct ?? false;
+                  const selectedOptId = selectedAnswers[question.id];
+                  const selectedOption = question.options.find((o) => o.id === selectedOptId);
 
                   return (
-                    <fieldset
+                    <div
                       key={question.id}
-                      role="radiogroup"
-                      aria-labelledby={promptId}
-                      className="border-2 border-[#e8e4f1] rounded-3xl p-4 sm:p-5 bg-[#fbfaff] space-y-3"
+                      className={`p-4 rounded-xl border space-y-2 ${
+                        isCorrect
+                          ? 'bg-[#f4fde8] border-[#a7da8f]'
+                          : 'bg-[#fff1e6] border-[#f5cdb2]'
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <legend
-                          id={promptId}
-                          className="text-sm sm:text-base font-black text-[#222038] px-1"
-                        >
+                        <p className="text-sm font-bold text-[#222038]">
                           {qIdx + 1}. {question.prompt}
-                        </legend>
-
-                        {hintText && (
-                          <button
-                            type="button"
-                            onClick={() => toggleHint(question.id)}
-                            className={`text-xs shrink-0 flex items-center gap-1 bg-[#eee6ff] hover:bg-[#e4d9ff] px-3 py-1.5 border-[#d3c2fb] border-b-[#b79cf7] text-[#4f32a9] ${DUO_3D_BTN}`}
-                          >
-                            <span aria-hidden="true">💡</span>
-                            <span>{isHintOpen ? 'Hide Hint' : 'Need Hint?'}</span>
-                          </button>
-                        )}
+                        </p>
+                        <span
+                          className={`shrink-0 text-xs font-bold px-2 py-0.5 rounded-full ${
+                            isCorrect
+                              ? 'bg-[#285137] text-white'
+                              : 'bg-[#7b402a] text-white'
+                          }`}
+                        >
+                          {isCorrect ? '✓ Correct' : '✗ Incorrect'}
+                        </span>
                       </div>
 
-                      {isHintOpen && hintText && (
-                        <div className="p-3 rounded-2xl bg-white border-2 border-[#d3c2fb] text-xs text-[#4f32a9] font-bold flex items-center gap-2.5 animate-fadeIn">
-                          <Tuck className="w-8 h-8 object-contain shrink-0" />
-                          <span>{hintText}</span>
-                        </div>
-                      )}
+                      <p className="text-xs text-[#615d76]">
+                        <span className="font-bold text-[#222038]">Your selection: </span>
+                        {selectedOption?.text || 'None'}
+                      </p>
 
-                      <div className="space-y-2.5 pt-1">
-                        {question.options.map((option, optIdx) => {
-                          const inputId = `opt-${question.id}-${option.id}`;
-                          const isChecked = selectedAnswers[question.id] === option.id;
-                          const letter = String.fromCharCode(65 + optIdx);
-
-                          return (
-                            <div
-                              key={option.id}
-                              onClick={(e) => {
-                                const target = e.target as HTMLElement;
-                                if (target.tagName !== 'INPUT' && !target.closest('label')) {
-                                  handleOptionSelect(question.id, option.id);
-                                }
-                              }}
-                              className={`flex items-start gap-3 p-3.5 text-xs sm:text-sm ${DUO_3D_BTN} ${
-                                isChecked
-                                  ? 'bg-[#e8fcd6] border-[#58cc02] border-b-[#46a302] text-[#1e4620]'
-                                  : 'bg-white border-[#e2ddf0] border-b-[#cfc7e6] text-[#383354] hover:border-[#b7a5f5] hover:bg-[#f9f6ff]'
-                              }`}
-                            >
-                              <input
-                                type="radio"
-                                id={inputId}
-                                name={`question_${question.id}`}
-                                value={option.id}
-                                checked={isChecked}
-                                onChange={() => handleOptionSelect(question.id, option.id)}
-                                aria-checked={isChecked}
-                                className="mt-1 h-4 w-4 accent-[#58cc02] shrink-0"
-                              />
-                              <span
-                                className={`w-6 h-6 rounded-lg text-[11px] font-black grid place-items-center shrink-0 mt-0.5 border ${
-                                  isChecked
-                                    ? 'bg-[#58cc02] text-white border-[#46a302]'
-                                    : 'bg-[#f3effa] text-[#4f32a9] border-[#dfd5f8]'
-                                }`}
-                                aria-hidden="true"
-                              >
-                                {letter}
-                              </span>
-                              <label
-                                htmlFor={inputId}
-                                className="flex-1 select-none leading-snug cursor-pointer"
-                              >
-                                {option.text}
-                              </label>
-                            </div>
-                          );
-                        })}
+                      <div className="p-3 rounded-lg bg-white border border-[#e8e4f1] text-xs text-[#383354]">
+                        <span className="font-bold text-[#222038]">Explanation: </span>
+                        {feedbackItem?.explanation || 'No explanation provided.'}
                       </div>
-                    </fieldset>
+                    </div>
                   );
                 })}
+              </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#e8e4f1]">
-                  <span className="text-xs text-[#615d76] font-extrabold">
-                    {answeredCount} of {totalQuestions} answered
-                  </span>
+              <div className="pt-3 border-t border-[#e8e4f1] flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleRetryQuiz}
+                  className={FW_BUTTON}
+                >
+                  Retry Quiz
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmitQuiz} className="space-y-5">
+              {activeQuiz.questions.map((question, qIdx) => {
+                const promptId = `prompt-${question.id}`;
+                const hintText =
+                  TOPIC_QUIZ_HINTS[activeQuiz.id]?.[question.id] ?? QUIZ_HINTS[question.id];
+                const isHintOpen = !!openHints[question.id];
 
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className={`px-6 py-3 text-sm disabled:opacity-50 disabled:cursor-not-allowed ${DUO_GREEN_BTN}`}
+                return (
+                  <fieldset
+                    key={question.id}
+                    role="radiogroup"
+                    aria-labelledby={promptId}
+                    className="border border-[#e8e4f1] rounded-2xl p-4 sm:p-5 bg-[#fbfaff] space-y-3"
                   >
-                    {isSubmitting ? 'Checking...' : 'Submit Quiz'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </Card>
+                    <div className="flex items-start justify-between gap-2">
+                      <legend
+                        id={promptId}
+                        className="text-sm sm:text-base font-bold text-[#222038]"
+                      >
+                        {qIdx + 1}. {question.prompt}
+                      </legend>
+
+                      {hintText && (
+                        <button
+                          type="button"
+                          onClick={() => toggleHint(question.id)}
+                          className={FW_QUIET}
+                        >
+                          <span aria-hidden="true">💡</span>
+                          <span>{isHintOpen ? 'Hide Hint' : 'Need Hint?'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isHintOpen && hintText && (
+                      <div className="p-3 rounded-xl bg-white border border-[#dfd5f8] text-xs text-[#4f32a9] font-medium flex items-center gap-2.5">
+                        <Tuck className="w-6 h-6 object-contain shrink-0" />
+                        <span>{hintText}</span>
+                      </div>
+                    )}
+
+                    <div className="space-y-2 pt-1">
+                      {question.options.map((option, optIdx) => {
+                        const inputId = `opt-${question.id}-${option.id}`;
+                        const isChecked = selectedAnswers[question.id] === option.id;
+                        const letter = String.fromCharCode(65 + optIdx);
+
+                        return (
+                          <div
+                            key={option.id}
+                            onClick={(e) => {
+                              const target = e.target as HTMLElement;
+                              if (target.tagName !== 'INPUT' && !target.closest('label')) {
+                                handleOptionSelect(question.id, option.id);
+                              }
+                            }}
+                            className={`flex items-start gap-3 p-3 rounded-xl border text-xs sm:text-sm transition-all cursor-pointer ${
+                              isChecked
+                                ? 'bg-[#f4fde8] border-[#a7da8f] text-[#285137]'
+                                : 'bg-white border-[#e8e4f1] text-[#383354] hover:bg-[#faf8ff]'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              id={inputId}
+                              name={`question_${question.id}`}
+                              value={option.id}
+                              checked={isChecked}
+                              onChange={() => handleOptionSelect(question.id, option.id)}
+                              aria-checked={isChecked}
+                              className="mt-1 h-4 w-4 accent-[#5637ca] shrink-0"
+                            />
+                            <span
+                              className={`w-5 h-5 rounded-md text-[10px] font-bold grid place-items-center shrink-0 mt-0.5 border ${
+                                isChecked
+                                  ? 'bg-[#285137] text-white border-[#285137]'
+                                  : 'bg-[#f3effa] text-[#4f32a9] border-[#dfd5f8]'
+                              }`}
+                              aria-hidden="true"
+                            >
+                              {letter}
+                            </span>
+                            <label
+                              htmlFor={inputId}
+                              className="flex-1 select-none leading-snug cursor-pointer"
+                            >
+                              {option.text}
+                            </label>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                );
+              })}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#e8e4f1]">
+                <span className="text-xs text-[#615d76] font-semibold">
+                  {answeredCount} of {totalQuestions} answered
+                </span>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className={FW_BUTTON}
+                >
+                  {isSubmitting ? 'Checking...' : 'Submit Quiz'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
-      </div>
+      </article>
+        </>
+      )}
     </div>
   );
 }

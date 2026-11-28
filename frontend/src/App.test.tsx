@@ -190,4 +190,39 @@ describe('FutureWorth learning journey', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Sign in to FutureWorth' })).not.toBeInTheDocument();
   });
+
+  it('credits +25 Aura from a lesson quick check to the top bar pill and Profile learning record', async () => {
+    render(<App />);
+
+    // Dismiss initial sign-in modal if shown
+    const modal = await screen.findByRole('dialog', { name: 'Sign in to FutureWorth' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(modal).not.toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: /open profile, 0 aura/i })).toBeInTheDocument();
+
+    // Navigate to Lessons and open CDs
+    const tools = within(screen.getByRole('navigation', { name: 'Practice tools' }));
+    fireEvent.click(tools.getByRole('button', { name: 'Lessons' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Certificates of Deposit \(CDs\)/i }));
+
+    // Answer Card 1 Quick Check correctly
+    fireEvent.click(screen.getByRole('button', { name: /Nope — your APY stays locked!/i }));
+    expect(screen.getByText(/✓ \+25 Aura/i)).toBeInTheDocument();
+
+    // Top bar Aura chip updates via storage event sync
+    const auraChip = await screen.findByRole('button', { name: /open profile, 25 aura/i });
+    expect(auraChip).toBeInTheDocument();
+
+    // Profile view displays 25 Total Aura and 25 Learning Aura
+    fireEvent.click(auraChip);
+    await screen.findByRole('heading', { name: 'Profile' });
+    const rankSection = screen.getByRole('region', { name: 'Your rank and points' });
+    expect(within(rankSection).getByText('25')).toBeInTheDocument();
+
+    const recordHeading = screen.getByRole('heading', { name: 'Learning record' });
+    const recordSection = recordHeading.closest('section');
+    expect(recordSection).not.toBeNull();
+    expect(within(recordSection!).getByText('Learning Aura').closest('div')).toHaveTextContent('25');
+  });
 });

@@ -400,4 +400,15 @@ describe('SimulationView Component', () => {
       expect(screen.getByTestId('simulation-version')).toHaveTextContent('v1');
     });
   });
+
+  // Additional Test 14: Single accessible guide button opens Simulation overview modal
+  it('14. renders a single Simulation guide button that opens the overview modal', () => {
+    render(<SimulationView />);
+
+    const guideBtn = screen.getByRole('button', { name: 'What is Simulation Tab?' });
+    expect(guideBtn).toBeInTheDocument();
+
+    fireEvent.click(guideBtn);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
 });

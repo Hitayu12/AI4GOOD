@@ -55,7 +55,7 @@ const FW_THEME_VARS = {
 } as React.CSSProperties;
 
 const TACTILE_BTN_BASE =
-  'border-2 border-b-4 rounded-2xl font-black transition-all cursor-pointer active:border-b-2 active:translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:translate-y-0 disabled:active:border-b-4';
+  'fw-quiet cursor-pointer select-none text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed';
 
 const PREDICTION_OPTIONS = [
   {
@@ -282,7 +282,7 @@ function MarketReplayChart({
   const stockName = SYMBOL_NAMES[selectedSymbol] || selectedSymbol;
 
   return (
-    <div className="relative rounded-3xl bg-[#242042] border-2 border-b-4 border-[#17142e] p-4 sm:p-5 shadow-xl overflow-hidden text-white">
+    <div className="relative rounded-2xl bg-[#242042] border border-[#392e66] p-4 sm:p-5 shadow-sm overflow-hidden text-white">
       {/* Clean, Kid-Friendly Chart Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
         <div className="space-y-1">
@@ -1175,12 +1175,35 @@ export function SimulationView({
         {announcement}
       </div>
 
-      {/* 1. CLEAN DUOLINGO-STYLE TOP PROGRESS & WALLET HUD */}
+      {/* 1. Header matching Mission Map */}
+      <header className="fw-section-heading">
+        <div>
+          <p className="fw-kicker">Interactive paper trading</p>
+          <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-[#17122e]">
+            Market replay
+          </h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="fw-meta">
+            Day {activeSessionIndex + 1} of {totalCalendarSessions} · {activeSimulation.current_session}
+          </span>
+          <button
+            type="button"
+            onClick={() => setIsOverviewOpen(true)}
+            aria-label="What is Simulation Tab?"
+            className="fw-quiet text-xs"
+          >
+            💡 How it works
+          </button>
+        </div>
+      </header>
+
+      {/* 2. Top Progress & Wallet HUD */}
       <section
         role="region"
         aria-label="Curriculum Time Cursor Banner"
         data-testid="time-cursor-banner"
-        className="rounded-3xl bg-white border-2 border-[#e5ddf8] p-4 sm:p-5 shadow-sm space-y-3.5"
+        className="fw-panel p-4 sm:p-5 shadow-sm space-y-3.5"
       >
         {/* Top Row: Badges + Run Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1189,7 +1212,7 @@ export function SimulationView({
               <span aria-hidden="true">🎮</span>
               <span>Market Replay</span>
             </span>
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#5637ca] bg-[#f3effa] px-2.5 py-0.5 rounded-full">
+            <span className="fw-kicker !text-[10px] px-2.5 py-0.5 rounded-full bg-[#f3effa] text-[#5637ca]">
               Curriculum Time Cursor
             </span>
             {activeSimulation.status === 'completed' ? (
@@ -1235,15 +1258,6 @@ export function SimulationView({
                 ))}
               </select>
             )}
-
-            <button
-              type="button"
-              onClick={() => setIsOverviewOpen(true)}
-              aria-label="What is Simulation Tab?"
-              className={`${TACTILE_BTN_BASE} px-3 py-1.5 text-xs bg-[#f6f3ff] border-[#dfd5f8] text-[#4f32a9] hover:bg-[#eee6ff]`}
-            >
-              💡 How it works
-            </button>
 
             <button
               type="button"
@@ -1538,7 +1552,7 @@ export function SimulationView({
         {/* LEFT COLUMN (7 cols): Step 1 — Clean Stock Chart & Ticker Picker */}
         <section data-testid="market-data-view" className="lg:col-span-7 space-y-3">
           {/* Step 1 Pill Header & Ticker Strip */}
-          <div className="rounded-3xl bg-white border-2 border-[#e5ddf8] p-3.5 sm:p-4 space-y-2.5 shadow-sm">
+          <div className="fw-panel p-3.5 sm:p-4 space-y-2.5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-[#5637ca] text-white text-xs font-black flex items-center justify-center">
@@ -1564,10 +1578,10 @@ export function SimulationView({
                     role="tab"
                     aria-selected={isSelected}
                     onClick={() => setSelectedSymbol(sym)}
-                    className={`px-2.5 py-1 text-xs font-black font-mono rounded-xl border-2 border-b-[3px] active:border-b-2 active:translate-y-0.5 transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 text-xs font-bold font-mono rounded-lg transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-[#242042] text-[#dbfb84] border-[#17142e] shadow-sm'
-                        : 'bg-[#f8f7fc] text-[#4f32a9] border-[#e5ddf8] hover:bg-[#eee6ff]'
+                        ? 'bg-[#242042] text-[#dbfb84]'
+                        : 'bg-[#f8f7fc] text-[#4f32a9] border border-[#e8e4f1] hover:bg-[#eee6ff]'
                     }`}
                   >
                     {sym}
@@ -1592,7 +1606,7 @@ export function SimulationView({
           {/* TUCK'S ARCADE MOVE CARD */}
           <section
             aria-label="Tuck's Market Call"
-            className="rounded-3xl bg-white border-2 border-[#e5ddf8] p-4 sm:p-5 shadow-sm space-y-4"
+            className="fw-panel p-4 sm:p-5 shadow-sm space-y-4"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1681,14 +1695,15 @@ export function SimulationView({
               </div>
             )}
 
-            {/* Step 3: Three Huge Tactile 3D Move Buttons */}
+            {/* Step 3: Three Clean Mission Move Tiles */}
             <div
-              className="grid grid-cols-3 gap-2"
+              className="fw-mission-grid"
               role="group"
               aria-label="Predict next session close"
             >
-              {PREDICTION_OPTIONS.map(({ value, emoji, label, subLabel, idleClass, activeClass }) => {
+              {PREDICTION_OPTIONS.map(({ value, emoji, label, subLabel }) => {
                 const isSelected = prediction === value;
+                const tone = value === 1 ? 'fw-mint' : value === -1 ? 'fw-peach' : 'fw-lavender';
                 return (
                   <button
                     key={value}
@@ -1700,48 +1715,43 @@ export function SimulationView({
                       setPredictionResult('');
                       setPredictionOutcome(null);
                     }}
-                    className={`${TACTILE_BTN_BASE} py-2.5 px-2 flex flex-col items-center justify-center text-center ${
-                      isSelected ? activeClass : idleClass
+                    className={`fw-panel fw-mission-tile transition-all ${
+                      isSelected ? 'ring-2 ring-[#7c5bea] shadow-sm bg-[#faf8ff]' : ''
                     }`}
                   >
-                    <span className="text-xs sm:text-sm leading-tight">
-                      <span aria-hidden="true" className="mr-1">{emoji}</span>
-                      {label}
+                    <span className={`fw-tile ${tone}`} aria-hidden="true">
+                      {emoji}
                     </span>
-                    <span className="text-[10px] font-bold opacity-80 mt-0.5">{subLabel}</span>
+                    <span className="fw-mission-copy">
+                      <small>{subLabel}</small>
+                      <strong>{label}</strong>
+                    </span>
+                    <span className="fw-mission-indicator">
+                      {isSelected ? '✓' : '▶'}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Step 4: Big Green Duolingo Advance Day Button */}
+            {/* Step 4: Advance Session Button */}
             <button
               type="button"
               data-testid="advance-session-btn"
               onClick={handleAdvanceSession}
               disabled={isAdvancing || activeSimulation.status === 'completed'}
               aria-disabled={isAdvancing || activeSimulation.status === 'completed'}
-              className={
-                activeSimulation.status === 'completed'
-                  ? `${TACTILE_BTN_BASE} w-full py-3.5 px-6 text-sm bg-[#ede8fa] border-[#d3c2fa] text-[#615d76]`
-                  : `${TACTILE_BTN_BASE} border-b-[5px] w-full py-3.5 px-6 text-base bg-[#58cc02] hover:bg-[#61dc04] text-white border-[#46a302] shadow-md`
-              }
+              className="fw-button fw-button-lime w-full py-3 px-6 text-sm flex items-center justify-center gap-2 cursor-pointer select-none"
             >
               {isAdvancing ? (
-                <span className="flex items-center justify-center gap-2">
-                  <svg className="animate-spin h-4 w-4 text-white" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                  </svg>
-                  Advancing...
-                </span>
+                <span>Advancing...</span>
               ) : activeSimulation.status === 'completed' ? (
                 'Simulation Completed'
               ) : (
-                <span className="flex items-center justify-center gap-2">
-                  <span>Advance Day →</span>
-                  <span className="sr-only">Advance Session</span>
-                </span>
+                <>
+                  <span>Advance Session →</span>
+                  <span className="sr-only">Advance Day</span>
+                </>
               )}
             </button>
           </section>
@@ -1749,7 +1759,7 @@ export function SimulationView({
           {/* MAYA (THE GIRL CHARACTER)'S QUICK TRADE CARD */}
           <section
             aria-label="Simulation Paper Trading Desk"
-            className="rounded-3xl bg-white border-2 border-[#e5ddf8] p-4 sm:p-5 shadow-sm space-y-3.5"
+            className="fw-panel p-4 sm:p-5 shadow-sm space-y-3.5"
           >
             {/* Girl Mascot + Tip Bubble */}
             <div className="flex items-center gap-3">

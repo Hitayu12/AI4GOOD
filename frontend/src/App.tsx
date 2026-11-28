@@ -561,7 +561,7 @@ function AppContent() {
                   </div>
                 )}
                 <Suspense fallback={<p role="status" className="fw-feedback">Opening {pageLabel.toLowerCase()}…</p>}>
-                  {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
+                  {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic ?? null} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
                   {page === 'calculator' && <CalculatorView key={`${practiceOwner}:${labMission?.id ?? 'calculator'}`} preset={preset} storageScope={practiceOwner} />}
                   {page === 'simulation' && <SimulationView key={practiceOwner} storageScope={practiceOwner} />}
                   {page === 'trading' && <TradingView key={practiceOwner} storageScope={practiceOwner} replay={replay} onReplayChange={captureReplay} onReflect={() => navigate('portfolio')} />}
