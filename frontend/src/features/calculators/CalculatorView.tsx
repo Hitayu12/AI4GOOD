@@ -366,6 +366,8 @@ export function CalculatorView({
   const [targetGoalBalanceStr, setTargetGoalBalanceStr] = useState<string>('10000');
   const [adjustInflation, setAdjustInflation] = useState<boolean>(false);
   const [showTable, setShowTable] = useState<boolean>(false);
+  const [tablePage, setTablePage] = useState<number>(0);
+  const [showAllTableRows, setShowAllTableRows] = useState<boolean>(false);
   const [isOverviewOpen, setIsOverviewOpen] = useState<boolean>(false);
 
   const startingAmount = fieldNumber(startingAmountStr);
@@ -1161,37 +1163,86 @@ export function CalculatorView({
               </span>
             </button>
 
-            {showTable && result && (
-              <div className="mt-3 rounded-2xl border-2 border-[#e8e4f1] bg-white p-3 sm:p-4 shadow-sm overflow-x-auto animate-fadeIn">
-                <h4 className="text-xs font-black text-[#222038] uppercase tracking-wider mb-2">
-                  Monthly Amortization Schedule
-                </h4>
-                <table className="min-w-full text-xs font-mono">
-                  <thead>
-                    <tr className="border-b border-[#e8e4f1] text-[#615d76]">
-                      <th className="py-2 text-left">Mo</th>
-                      <th className="py-2 text-right">Start</th>
-                      <th className="py-2 text-right">Interest</th>
-                      <th className="py-2 text-right">Deposit</th>
-                      <th className="py-2 text-right">Balance</th>
-                      <th className="py-2 text-right">Total Int</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f0ecf9]">
-                    {result.breakdown.map((row) => (
-                      <tr key={row.month} className="hover:bg-[#fbf9ff]">
-                        <td className="py-1.5 text-left text-[#615d76]">{row.month}</td>
-                        <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.startBalance)}</td>
-                        <td className="py-1.5 text-right text-[#15803d] font-bold">{formatCurrency(row.interestEarned)}</td>
-                        <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.contribution)}</td>
-                        <td className="py-1.5 text-right text-[#222038] font-black">{formatCurrency(row.endBalance)}</td>
-                        <td className="py-1.5 text-right text-[#5b43a7]">{formatCurrency(row.cumulativeInterest)}</td>
+            {showTable && result && (() => {
+              const PAGE_SIZE = 24;
+              const totalRows = result.breakdown.length;
+              const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
+              const currentPage = Math.min(tablePage, totalPages - 1);
+              const startIdx = showAllTableRows ? 0 : currentPage * PAGE_SIZE;
+              const endIdx = showAllTableRows ? totalRows : Math.min(totalRows, startIdx + PAGE_SIZE);
+              const visibleRows = result.breakdown.slice(startIdx, endIdx);
+
+              return (
+                <div className="mt-3 rounded-2xl border-2 border-[#e8e4f1] bg-white p-3 sm:p-4 shadow-sm overflow-x-auto animate-fadeIn">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div>
+                      <h4 className="text-xs font-black text-[#222038] uppercase tracking-wider">
+                        Monthly Amortization Schedule
+                      </h4>
+                      <p className="text-[11px] font-bold text-[#615d76]">
+                        Showing months {totalRows === 0 ? 0 : startIdx + 1}–{endIdx} of {totalRows}
+                      </p>
+                    </div>
+                    {totalRows > PAGE_SIZE && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTableRows((prev) => !prev)}
+                        className="fw-quiet px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                      >
+                        {showAllTableRows ? `Paginate (${PAGE_SIZE}/page)` : `Show All (${totalRows})`}
+                      </button>
+                    )}
+                  </div>
+                  <table className="min-w-full text-xs font-mono">
+                    <thead>
+                      <tr className="border-b border-[#e8e4f1] text-[#615d76]">
+                        <th className="py-2 text-left">Mo</th>
+                        <th className="py-2 text-right">Start</th>
+                        <th className="py-2 text-right">Interest</th>
+                        <th className="py-2 text-right">Deposit</th>
+                        <th className="py-2 text-right">Balance</th>
+                        <th className="py-2 text-right">Total Int</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody className="divide-y divide-[#f0ecf9]">
+                      {visibleRows.map((row) => (
+                        <tr key={row.month} className="hover:bg-[#fbf9ff]">
+                          <td className="py-1.5 text-left text-[#615d76]">{row.month}</td>
+                          <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.startBalance)}</td>
+                          <td className="py-1.5 text-right text-[#15803d] font-bold">{formatCurrency(row.interestEarned)}</td>
+                          <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.contribution)}</td>
+                          <td className="py-1.5 text-right text-[#222038] font-black">{formatCurrency(row.endBalance)}</td>
+                          <td className="py-1.5 text-right text-[#5b43a7]">{formatCurrency(row.cumulativeInterest)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {!showAllTableRows && totalPages > 1 && (
+                    <div className="mt-3 pt-2.5 border-t border-[#e8e4f1] flex items-center justify-between gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setTablePage(Math.max(0, currentPage - 1))}
+                        disabled={currentPage === 0}
+                        className="fw-quiet px-3 py-1 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        ← Previous
+                      </button>
+                      <span className="font-mono font-bold text-[#615d76]">
+                        Page {currentPage + 1} of {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTablePage(Math.min(totalPages - 1, currentPage + 1))}
+                        disabled={currentPage >= totalPages - 1}
+                        className="fw-quiet px-3 py-1 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Next →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

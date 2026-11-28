@@ -136,4 +136,26 @@ describe('CalculatorView Component', () => {
     expect(screen.getByText(/Real Purchasing Power/i)).toBeInTheDocument();
     expect(screen.getByText(/inflation erosion/i)).toBeInTheDocument();
   });
+
+  it('paginates long amortization schedules to 24 rows by default with Previous/Next and Show All controls', () => {
+    render(<CalculatorView />);
+
+    const horizonInput = screen.getByLabelText(/Investment Horizon/i);
+    fireEvent.change(horizonInput, { target: { value: '60' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /View Monthly Table/i }));
+
+    expect(screen.getByText(/Showing months 1–24 of 60/i)).toBeInTheDocument();
+    expect(screen.getByText(/Page 1 of 3/i)).toBeInTheDocument();
+    const tbody = screen.getByRole('table').querySelector('tbody');
+    expect(tbody?.querySelectorAll('tr')).toHaveLength(24);
+
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    expect(screen.getByText(/Showing months 25–48 of 60/i)).toBeInTheDocument();
+    expect(screen.getByText(/Page 2 of 3/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Show All \(60\)/i }));
+    expect(screen.getByText(/Showing months 1–60 of 60/i)).toBeInTheDocument();
+    expect(tbody?.querySelectorAll('tr')).toHaveLength(60);
+  });
 });

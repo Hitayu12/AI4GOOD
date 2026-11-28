@@ -1042,7 +1042,7 @@ export function TradingView({
                 type="button"
                 data-testid="extend-trading-sim-btn"
                 onClick={() => handleExtendSimulation(30)}
-                className="aura-glow-btn px-3 py-2 rounded-xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 text-white font-black text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer ring-1 ring-white/30"
+                className="px-3 py-2 rounded-xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 hover:shadow-lg hover:shadow-purple-500/30 hover:-translate-y-0.5 text-white font-black text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer ring-1 ring-white/30"
               >
                 <span>⚡</span>
                 <span>Add 30 practice sessions</span>
@@ -1083,7 +1083,7 @@ export function TradingView({
                 <button
                   type="button"
                   onClick={() => handleExtendSimulation(30)}
-                  className="aura-glow-btn px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 text-white font-black text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer ring-1 ring-white/30"
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 hover:shadow-lg hover:shadow-purple-500/30 hover:-translate-y-0.5 text-white font-black text-xs shadow-md transition-all flex items-center gap-1.5 cursor-pointer ring-1 ring-white/30"
                 >
                   <span>⚡</span>
                   <span>Add 30 practice sessions</span>

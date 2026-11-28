@@ -13,6 +13,9 @@ export const INITIAL_QUESTS: AuraQuest[] = [
     targetTab: 'trading',
     description: 'Execute a whole-share trade with live Yahoo or 2024 pricing.',
     icon: '⚡',
+    cadence: 'daily',
+    daily: true,
+    lastCompletedDate: null,
   },
   {
     id: 'quest-quiz',
@@ -23,6 +26,9 @@ export const INITIAL_QUESTS: AuraQuest[] = [
     targetTab: 'learning',
     description: 'Score 80%+ on CDs, HYSAs, Stocks or Global Strategy Labs.',
     icon: '📚',
+    cadence: 'daily',
+    daily: true,
+    lastCompletedDate: null,
   },
   {
     id: 'quest-sim',
@@ -33,6 +39,9 @@ export const INITIAL_QUESTS: AuraQuest[] = [
     targetTab: 'simulation',
     description: 'Step forward one session without future price leakage.',
     icon: '⏳',
+    cadence: 'daily',
+    daily: true,
+    lastCompletedDate: null,
   },
   {
     id: 'quest-calc',
@@ -43,6 +52,9 @@ export const INITIAL_QUESTS: AuraQuest[] = [
     targetTab: 'calculator',
     description: 'Compare high-yield APY vs. standard 0.01% checking accounts.',
     icon: '🧮',
+    cadence: 'daily',
+    daily: true,
+    lastCompletedDate: null,
   },
   {
     id: 'quest-tutor',
@@ -53,6 +65,22 @@ export const INITIAL_QUESTS: AuraQuest[] = [
     targetTab: 'tutor',
     description: 'Ask AI Tutor about ETF diversification or Boba spending habits.',
     icon: '🤖',
+    cadence: 'daily',
+    daily: true,
+    lastCompletedDate: null,
+  },
+  {
+    id: 'quest-weekly-scholar',
+    title: 'Weekly Mastery Challenge',
+    category: 'learning',
+    rewardAura: 500,
+    completed: false,
+    targetTab: 'learning',
+    description: 'Pass any financial literacy quiz with 80%+ this week.',
+    icon: '🏆',
+    cadence: 'weekly',
+    daily: false,
+    lastCompletedDate: null,
   },
 ];
 
@@ -104,6 +132,107 @@ export const INITIAL_BADGES: AuraBadge[] = [
   },
 ];
 
+/** Compute streak-based Aura multiplier: 1.0x base, 1.25x at 3 days, 1.5x at 7 days, 2.0x at 14 days. */
+export function computeStreakMultiplier(streakDays: number): number {
+  if (streakDays >= 14) return 2.0;
+  if (streakDays >= 7) return 1.5;
+  if (streakDays >= 3) return 1.25;
+  return 1.0;
+}
+
+/** Returns today's date as an ISO date string (YYYY-MM-DD). */
+function todayISO(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** Returns an ISO Monday-based week identifier (YYYY-Www) for a YYYY-MM-DD date string. */
+function getWeekKey(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+function mergeQuests(savedQuests: unknown): AuraQuest[] {
+  const list = Array.isArray(savedQuests) ? savedQuests : [];
+  const byId = new Map<string, Partial<AuraQuest>>();
+  for (const item of list) {
+    if (item && typeof item === 'object' && typeof (item as AuraQuest).id === 'string') {
+      byId.set((item as AuraQuest).id, item as Partial<AuraQuest>);
+    }
+  }
+  return INITIAL_QUESTS.map((template) => {
+    const saved = byId.get(template.id);
+    if (!saved) return { ...template };
+    return {
+      ...template,
+      completed: Boolean(saved.completed),
+      lastCompletedDate: typeof saved.lastCompletedDate === 'string' ? saved.lastCompletedDate : null,
+    };
+  });
+}
+
+function mergeBadges(savedBadges: unknown): AuraBadge[] {
+  const list = Array.isArray(savedBadges) ? savedBadges : [];
+  const byId = new Map<string, Partial<AuraBadge>>();
+  for (const item of list) {
+    if (item && typeof item === 'object' && typeof (item as AuraBadge).id === 'string') {
+      byId.set((item as AuraBadge).id, item as Partial<AuraBadge>);
+    }
+  }
+  return INITIAL_BADGES.map((template) => {
+    const saved = byId.get(template.id);
+    return saved ? { ...template, unlocked: Boolean(saved.unlocked) } : { ...template };
+  });
+}
+
+/**
+ * Refresh daily and weekly quests:
+ * - Daily quests reset `completed` when `lastCompletedDate !== todayISO()`.
+ * - Weekly quests reset `completed` when `lastCompletedDate` is from a prior ISO week.
+ */
+export function refreshDailyQuests(quests: AuraQuest[], today: string = todayISO()): AuraQuest[] {
+  const currentWeek = getWeekKey(today);
+  return quests.map((q) => {
+    if (!q.completed) return q;
+    const isWeekly = q.cadence === 'weekly';
+    const isDaily = q.cadence === 'daily' || q.daily === true;
+    if (isWeekly) {
+      if (!q.lastCompletedDate || getWeekKey(q.lastCompletedDate) !== currentWeek) {
+        return { ...q, completed: false };
+      }
+    } else if (isDaily) {
+      if (q.lastCompletedDate !== today) {
+        return { ...q, completed: false };
+      }
+    }
+    return q;
+  });
+}
+
+/**
+ * Auto-unlock `badge-infinite-rizz` (Infinite Aura Mogul) once total Aura reaches >= 10,000.
+ */
+export function applyInfiniteRizzCheck(state: AuraState): AuraState {
+  if (state.points < 10000) return state;
+  const badge = state.badges.find((b) => b.id === 'badge-infinite-rizz');
+  if (!badge || badge.unlocked) return state;
+
+  const newPoints = state.points + badge.auraBonus;
+  const tierInfo = computeTier(newPoints);
+  return {
+    ...state,
+    points: newPoints,
+    tier: tierInfo.tier,
+    level: tierInfo.level,
+    nextTierPoints: tierInfo.nextTierPoints,
+    badges: state.badges.map((b) => (b.id === 'badge-infinite-rizz' ? { ...b, unlocked: true } : b)),
+  };
+}
+
 export function computeTier(points: number): { tier: AuraTier; level: number; nextTierPoints: number } {
   if (points < 1000) {
     return { tier: 'NPC Saver 💤', level: 1, nextTierPoints: 1000 };
@@ -125,18 +254,24 @@ export function loadAuraState(accountId?: string): AuraState {
       const parsed = JSON.parse(raw);
       const points = Number.isSafeInteger(parsed.points) && parsed.points >= 0 ? parsed.points : 0;
       const tierInfo = computeTier(points);
+      const streakDays: number = typeof parsed.streakDays === 'number' && parsed.streakDays >= 0 ? parsed.streakDays : 0;
+      const mergedQuests = mergeQuests(parsed.quests);
+      const quests = refreshDailyQuests(mergedQuests);
+      const streakMult = computeStreakMultiplier(streakDays);
+      const storedMult = typeof parsed.multiplier === 'number' && parsed.multiplier >= 1 ? parsed.multiplier : 1;
       return {
         points,
         learningAwards: parsed.learningAwards && typeof parsed.learningAwards === 'object' ? parsed.learningAwards : {},
-        streakDays: parsed.streakDays ?? 0,
+        streakDays,
         lastClaimDate: parsed.lastClaimDate ?? null,
         lastLuckyDropDate: parsed.lastLuckyDropDate ?? null,
-        multiplier: parsed.multiplier ?? 1,
+        multiplier: Math.max(streakMult, storedMult),
         tier: tierInfo.tier,
         level: tierInfo.level,
         nextTierPoints: tierInfo.nextTierPoints,
-        quests: parsed.quests?.length ? parsed.quests : INITIAL_QUESTS,
-        badges: parsed.badges?.length ? parsed.badges : INITIAL_BADGES,
+        quests,
+        badges: mergeBadges(parsed.badges),
+        simulationSessionsHeld: typeof parsed.simulationSessionsHeld === 'number' ? parsed.simulationSessionsHeld : 0,
       };
     }
   } catch {
@@ -154,8 +289,9 @@ export function loadAuraState(accountId?: string): AuraState {
     tier: tierInfo.tier,
     level: tierInfo.level,
     nextTierPoints: tierInfo.nextTierPoints,
-    quests: INITIAL_QUESTS,
-    badges: INITIAL_BADGES,
+    quests: INITIAL_QUESTS.map((q) => ({ ...q })),
+    badges: INITIAL_BADGES.map((b) => ({ ...b })),
+    simulationSessionsHeld: 0,
   };
 }
 
@@ -172,13 +308,13 @@ export function saveAuraState(state: AuraState, accountId?: string): void {
 export function addAuraPoints(state: AuraState, amount: number, accountId?: string): AuraState {
   const newPoints = state.points + Math.max(0, Math.round(amount));
   const tierInfo = computeTier(newPoints);
-  const updated: AuraState = {
+  const updated = applyInfiniteRizzCheck({
     ...state,
     points: newPoints,
     tier: tierInfo.tier,
     level: tierInfo.level,
     nextTierPoints: tierInfo.nextTierPoints,
-  };
+  });
   saveAuraState(updated, accountId);
   return updated;
 }
@@ -204,19 +340,22 @@ export function completeQuest(state: AuraState, questId: string, accountId?: str
     return { updatedState: state, earnedAura: 0 };
   }
 
+  const today = todayISO();
   const earnedAura = Math.round(quest.rewardAura * state.multiplier);
-  const newQuests = state.quests.map((q) => (q.id === questId ? { ...q, completed: true } : q));
+  const newQuests = state.quests.map((q) =>
+    q.id === questId ? { ...q, completed: true, lastCompletedDate: today } : q
+  );
   const newPoints = state.points + earnedAura;
   const tierInfo = computeTier(newPoints);
 
-  const updated: AuraState = {
+  const updated = applyInfiniteRizzCheck({
     ...state,
     points: newPoints,
     tier: tierInfo.tier,
     level: tierInfo.level,
     nextTierPoints: tierInfo.nextTierPoints,
     quests: newQuests,
-  };
+  });
   saveAuraState(updated, accountId);
   return { updatedState: updated, earnedAura };
 }
@@ -232,7 +371,7 @@ export function unlockBadge(state: AuraState, badgeId: string, accountId?: strin
   const newPoints = state.points + earnedBonus;
   const tierInfo = computeTier(newPoints);
 
-  const updated: AuraState = {
+  const baseUpdated: AuraState = {
     ...state,
     points: newPoints,
     tier: tierInfo.tier,
@@ -240,6 +379,7 @@ export function unlockBadge(state: AuraState, badgeId: string, accountId?: strin
     nextTierPoints: tierInfo.nextTierPoints,
     badges: newBadges,
   };
+  const updated = badgeId === 'badge-infinite-rizz' ? baseUpdated : applyInfiniteRizzCheck(baseUpdated);
   saveAuraState(updated, accountId);
   return { updatedState: updated, earnedBonus };
 }

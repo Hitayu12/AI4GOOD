@@ -4,6 +4,8 @@ import {
   saveAuraState,
   addAuraPoints,
   computeTier,
+  computeStreakMultiplier,
+  refreshDailyQuests,
   syncLearningAwards,
   completeQuest,
   unlockBadge,
@@ -241,6 +243,70 @@ describe('auraService - Learning & Gamification Aura Engine', () => {
       // Different account is isolated
       const otherAccount = loadAuraState('learner-other');
       expect(otherAccount.points).toBe(0);
+    });
+  });
+
+  describe('computeStreakMultiplier & dynamic streak boost', () => {
+    it('computes 1.0x, 1.25x, 1.5x, and 2.0x tiers from login streak', () => {
+      expect(computeStreakMultiplier(0)).toBe(1.0);
+      expect(computeStreakMultiplier(2)).toBe(1.0);
+      expect(computeStreakMultiplier(3)).toBe(1.25);
+      expect(computeStreakMultiplier(6)).toBe(1.25);
+      expect(computeStreakMultiplier(7)).toBe(1.5);
+      expect(computeStreakMultiplier(13)).toBe(1.5);
+      expect(computeStreakMultiplier(14)).toBe(2.0);
+      expect(computeStreakMultiplier(30)).toBe(2.0);
+    });
+
+    it('applies dynamic streak multiplier when loading persisted state', () => {
+      const base = loadAuraState('streak-user');
+      saveAuraState({ ...base, streakDays: 7, multiplier: 1 }, 'streak-user');
+      expect(loadAuraState('streak-user').multiplier).toBe(1.5);
+
+      saveAuraState({ ...base, streakDays: 14, multiplier: 1 }, 'streak-user');
+      expect(loadAuraState('streak-user').multiplier).toBe(2.0);
+    });
+  });
+
+  describe('refreshDailyQuests (Daily & Weekly Refresh)', () => {
+    it('resets daily quests on a new day while preserving same-day completions', () => {
+      const state = loadAuraState('daily-user');
+      const { updatedState } = completeQuest(state, 'quest-trade', 'daily-user');
+      const completedToday = updatedState.quests.find((q) => q.id === 'quest-trade');
+      expect(completedToday?.completed).toBe(true);
+      expect(completedToday?.lastCompletedDate).toBeTruthy();
+
+      // Same day reload stays completed
+      expect(loadAuraState('daily-user').quests.find((q) => q.id === 'quest-trade')?.completed).toBe(true);
+
+      // Next day resets daily quest
+      const tomorrowRefreshed = refreshDailyQuests(updatedState.quests, '2099-12-31');
+      expect(tomorrowRefreshed.find((q) => q.id === 'quest-trade')?.completed).toBe(false);
+    });
+
+    it('keeps weekly quests completed within the same week and resets in a new week', () => {
+      const weeklyOnly = INITIAL_QUESTS.map((q) =>
+        q.id === 'quest-weekly-scholar'
+          ? { ...q, completed: true, lastCompletedDate: '2026-11-23' }
+          : q
+      );
+
+      // Wednesday of the same week (Nov 23 is Monday)
+      const sameWeek = refreshDailyQuests(weeklyOnly, '2026-11-25');
+      expect(sameWeek.find((q) => q.id === 'quest-weekly-scholar')?.completed).toBe(true);
+
+      // Next Monday
+      const nextWeek = refreshDailyQuests(weeklyOnly, '2026-11-30');
+      expect(nextWeek.find((q) => q.id === 'quest-weekly-scholar')?.completed).toBe(false);
+    });
+  });
+
+  describe('Infinite Aura Mogul auto-unlock', () => {
+    it('auto-unlocks badge-infinite-rizz when points reach >= 10,000', () => {
+      const state = loadAuraState('mogul-user');
+      const updated = addAuraPoints(state, 10000, 'mogul-user');
+      expect(updated.badges.find((b) => b.id === 'badge-infinite-rizz')?.unlocked).toBe(true);
+      expect(updated.points).toBe(12500);
     });
   });
 });

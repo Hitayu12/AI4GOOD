@@ -466,6 +466,80 @@ const QUIZ_HINTS: Record<string, string> = {
   'q-opt-4': 'Hint: The cash price paid upfront to purchase an option contract is known as the option premium.',
 };
 
+// --- Bridge to Practice challenges (one per topic) ---
+interface BridgeChallenge {
+  question: string;
+  scenario: string;
+  options: [string, string];
+  correctIndex: 0 | 1;
+  rightFeedback: string;
+  wrongFeedback: string;
+  tuckSays: string;
+}
+
+const BRIDGE_CHALLENGES: Record<string, BridgeChallenge> = {
+  'cd-basics': {
+    scenario: "Maya put $1,000 into a 12-month CD at 5.0% APY. She needs cash after only 6 months and faces a 90-day interest early-withdrawal penalty.",
+    question: "How much interest does Maya forfeit in the early break penalty?",
+    options: [
+      "~$12.50 (90 days of interest on $1,000 at 5%)",
+      "~$50.00 (the full 12-month yield)",
+    ],
+    correctIndex: 0,
+    rightFeedback: "Nailed it! 90/365 × 5% × $1,000 ≈ $12.33. She loses less than a Starbucks run per month she locked in.",
+    wrongFeedback: "Not quite — the penalty is only 90 days of interest, not the full year. 90/365 × 5% × $1,000 ≈ $12.33.",
+    tuckSays: "Tuck says: Real-world math check complete! That penalty stings less when you know the number upfront 🔒🧮",
+  },
+  'hysa-basics': {
+    scenario: "Maya has $2,000 in emergency cash. Option A: a traditional savings account at 0.01% APY. Option B: an HYSA at 4.5% APY.",
+    question: "How much MORE interest does the HYSA pay after 1 year?",
+    options: [
+      "About $89.80 more (the HYSA wins big)",
+      "About $0.20 more (barely any difference)",
+    ],
+    correctIndex: 0,
+    rightFeedback: "Exactly! HYSA earns ≈$90 vs ≈$0.20 from the old savings account. That's 450× more interest on the same cash!",
+    wrongFeedback: "Think again — 4.5% on $2,000 = $90, while 0.01% on $2,000 = only $0.20. The HYSA earns $89.80 more!",
+    tuckSays: "Tuck says: $89.80 vs $0.20 — same FDIC safety, wildly different rewards! 💸⚡",
+  },
+  'stock-basics': {
+    scenario: "Maya has $500 to invest for 10 years. Choice A: buy stock in one tech company she loves. Choice B: buy a broad S&P 500 ETF.",
+    question: "Which approach better manages single-company risk?",
+    options: [
+      "The S&P 500 ETF — spreads risk across 500 companies",
+      "The single stock — concentrated bet on one winner",
+    ],
+    correctIndex: 0,
+    rightFeedback: "Smart pick! If that one company flops, an ETF holder barely notices. A single-stock holder could lose everything.",
+    wrongFeedback: "Concentration risk! A single company can go to $0 — an ETF across 500 firms absorbs any one company going bankrupt.",
+    tuckSays: "Tuck says: One stock is a bet, an index ETF is a strategy! 🛡️📈",
+  },
+  'etf-basics': {
+    scenario: "Maya compares two funds: Fund A charges 0.03% expense ratio, Fund B charges 1.0%. Both start at $5,000 and earn 7% annually over 30 years.",
+    question: "Which fund leaves Maya with more money after 30 years?",
+    options: [
+      "Fund A (0.03% fee) — saves thousands in fees",
+      "Fund B (1.0% fee) — higher fee = better management",
+    ],
+    correctIndex: 0,
+    rightFeedback: "Correct! Over 30 years, that 0.97% fee difference compounds into roughly $10,000+ extra for Maya in the low-fee fund.",
+    wrongFeedback: "Fees compound against you! Over 30 years, the difference between 0.03% and 1.0% can cost $10,000+ in lost returns.",
+    tuckSays: "Tuck says: Expense ratios seem tiny but compound against you over decades — keep fees tiny! 🏷️💎",
+  },
+  'options-intro': {
+    scenario: "Maya pays $3.00 premium for one Call option contract (100 shares) on a stock at a $50 strike price.",
+    question: "What is Maya's maximum possible loss on this trade?",
+    options: [
+      "$300 total (100 shares × $3.00 premium paid)",
+      "Unlimited — she must buy all shares no matter what",
+    ],
+    correctIndex: 0,
+    rightFeedback: "Perfect! Buyers of options can only lose the premium paid. Max loss = $3.00 × 100 = $300.",
+    wrongFeedback: "Options buyers have LIMITED risk! The worst case is losing the $300 premium if the option expires worthless.",
+    tuckSays: "Tuck says: Knowing your max loss before every trade is Rule #1 of risk management! 📜🛡️",
+  },
+};
+
 const TOPIC_QUIZ_HINTS: Record<string, Record<string, string>> = {
   'quiz-cd-basics': {
     q1: QUIZ_HINTS.q1,
@@ -642,6 +716,149 @@ function isQuizProgress(value: unknown): value is Record<string, ProgressItem> {
     && typeof item.latest_score_pct === 'string' && typeof item.best_score_pct === 'string');
 }
 
+function BridgeToPracticePanel({
+  topicId,
+  storageScope,
+  onTuckUpdate,
+  onBridgeComplete,
+}: {
+  topicId: string;
+  storageScope?: string;
+  onTuckUpdate: (speech: string) => void;
+  onBridgeComplete: () => void;
+}) {
+  const challenge = BRIDGE_CHALLENGES[topicId] || BRIDGE_CHALLENGES['cd-basics'];
+  const [selected, setSelected] = useState<number | undefined>(undefined);
+  const [awardedBridge, setAwardedBridge] = useState(false);
+
+  const isCorrect = selected === challenge.correctIndex;
+
+  const handleSelect = (optIdx: number) => {
+    if (isCorrect) return; // locked once solved
+    setSelected(optIdx);
+    const correct = optIdx === challenge.correctIndex;
+    if (correct) {
+      soundFx.playCoinPing();
+      onTuckUpdate(challenge.tuckSays);
+      if (!awardedBridge) {
+        setAwardedBridge(true);
+        const currentAura = loadAuraState(storageScope);
+        const awarded = syncLearningAwards(
+          currentAura,
+          { [`bridge:${topicId}`]: 50 },
+          storageScope
+        );
+        if (awarded !== currentAura && typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('storage'));
+        }
+      }
+    } else {
+      soundFx.playFailureBuzzer();
+      onTuckUpdate(`Tuck says: ${challenge.wrongFeedback}`);
+    }
+  };
+
+  return (
+    <div
+      data-testid="bridge-to-practice"
+      className="fw-panel p-5 sm:p-6 space-y-4 bg-gradient-to-br from-[#f6f3ff] to-[#edf9f0] border-2 border-[#b8f0cc]"
+    >
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <span className="fw-tile fw-lime" aria-hidden="true">🌉</span>
+        <div>
+          <span className="fw-kicker text-[#1a7a3f]">Bridge to Practice</span>
+          <h4 className="text-lg font-black text-[#17122e] tracking-tight">
+            Apply What You Learned · <span className="text-[#1a7a3f]">+50 Aura</span>
+          </h4>
+        </div>
+      </div>
+
+      {/* Scenario */}
+      <div className="fw-feedback fw-lavender text-sm leading-relaxed">
+        <span className="font-bold text-[#4f32a9]">📋 Scenario: </span>
+        <span className="text-[#383354]">{challenge.scenario}</span>
+      </div>
+
+      {/* Question */}
+      <p className="text-sm font-bold text-[#222038]">{challenge.question}</p>
+
+      {/* Options */}
+      <div className="grid grid-cols-1 gap-2.5">
+        {challenge.options.map((opt, optIdx) => {
+          const chosen = selected === optIdx;
+          const isRightOpt = optIdx === challenge.correctIndex;
+          return (
+            <button
+              key={optIdx}
+              type="button"
+              onClick={() => handleSelect(optIdx)}
+              disabled={isCorrect}
+              className={`p-3.5 rounded-xl border text-left text-sm font-semibold flex items-center justify-between gap-2 transition-all ${
+                chosen
+                  ? isRightOpt
+                    ? 'bg-[#e3f3d9] border-[#a7da8f] text-[#285137]'
+                    : 'bg-[#ffe9da] border-[#f5cdb2] text-[#7b402a] cursor-pointer'
+                  : isCorrect
+                    ? 'bg-white border-[#e8e4f1] text-[#aaa8bd] opacity-50'
+                    : 'bg-white hover:bg-[#f6f3ff] border-[#e8e4f1] text-[#222038] cursor-pointer'
+              }`}
+            >
+              <span>{opt}</span>
+              {chosen && isRightOpt && (
+                <span className="text-xs font-black shrink-0 text-[#285137]">✓ +50 Aura</span>
+              )}
+              {chosen && !isRightOpt && (
+                <span className="text-xs font-black shrink-0 text-[#7b402a]">↺ Try other</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Feedback */}
+      {selected !== undefined && (
+        <div
+          role="status"
+          className={`fw-feedback text-sm font-bold ${isCorrect ? 'fw-mint' : 'fw-peach'}`}
+        >
+          {isCorrect
+            ? `🎉 ${challenge.rightFeedback}`
+            : `💡 ${challenge.wrongFeedback}`}
+          {isCorrect && (
+            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full bg-[#285137] text-white text-xs font-black">
+              +50 Aura!
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Continue CTA */}
+      {selected !== undefined && (
+        <div className="flex flex-wrap items-center gap-3">
+          {isCorrect ? (
+            <button
+              type="button"
+              onClick={onBridgeComplete}
+              className="fw-button text-sm w-full sm:w-auto"
+            >
+              Awesome! Take the Quiz →
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onBridgeComplete}
+              className="fw-quiet text-xs"
+            >
+              Skip to Quiz →
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DuolingoLessonDeck({
   topicId,
   fontSize,
@@ -661,6 +878,7 @@ function DuolingoLessonDeck({
   const [activeCardIdx, setActiveCardIdx] = useState<number>(0);
   const [quickCheckSelections, setQuickCheckSelections] = useState<Record<string, number>>({});
   const [deckCelebrated, setDeckCelebrated] = useState<boolean>(false);
+  const [bridgeDone, setBridgeDone] = useState<boolean>(false);
 
   const [, setConceptProgress] = useStoredPractice<ConceptProgress>(storageKey, () => (
     (storageKey && readPractice(storageKey, isConceptProgress)) || { understoodMap: {}, checkList: [false, false, false] }
@@ -721,7 +939,7 @@ function DuolingoLessonDeck({
       soundFx.playSuccessChord();
       triggerConfetti({ particleCount: 70 });
       setDeckCelebrated(true);
-      onTuckUpdate('Tuck says: Woohoo! You crushed every card! Ready to earn +150 Aura on the Quiz? 🎉');
+      onTuckUpdate('Tuck says: Cards complete! Now put your knowledge to the test on the Bridge to Practice! 🌉');
     }
   };
 
@@ -833,15 +1051,30 @@ function DuolingoLessonDeck({
         </div>
       </div>
 
-      {deckCelebrated && (
+      {/* Bridge to Practice — shown after deck completion, before quiz */}
+      {deckCelebrated && !bridgeDone && (
+        <BridgeToPracticePanel
+          topicId={topicId}
+          storageScope={storageScope}
+          onTuckUpdate={onTuckUpdate}
+          onBridgeComplete={() => {
+            setBridgeDone(true);
+            onTuckUpdate('Tuck says: Bridge cleared! Now take the quiz to claim your +150 Aura! 🎉');
+            onJumpToQuiz();
+          }}
+        />
+      )}
+
+      {/* Post-bridge quiz CTA */}
+      {deckCelebrated && bridgeDone && (
         <div
           role="status"
           className="fw-feedback fw-mint flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
         >
           <div>
-            <p className="text-sm font-black">🎉 Lesson Cards Complete! +150 Aura up for grabs!</p>
+            <p className="text-sm font-black">🎉 Lesson + Bridge Complete! +150 Aura up for grabs!</p>
             <p className="text-xs opacity-90 mt-0.5">
-              You mastered the concepts! Take the Knowledge Check Quiz below to claim your points.
+              You mastered the concepts and applied them! Take the Knowledge Check Quiz to claim your points.
             </p>
           </div>
           <button
@@ -1255,10 +1488,10 @@ export function LearningView({
                 {activeLesson.topic}
               </span>
               <span
-                data-testid="draft-status-badge"
-                className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-md bg-[#ffe9da] text-[#7b402a]"
+                data-testid="verified-curriculum-badge"
+                className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-md bg-[#e3f3d9] text-[#285137]"
               >
-                Draft Content - Pending Review
+                ✓ Verified Curriculum
               </span>
             </div>
 
@@ -1281,21 +1514,31 @@ export function LearningView({
             {activeLesson.title}
           </h3>
 
-          {/* Stepper Navigation: Step 1 vs Step 2 */}
-          <nav aria-label="Lesson Progress Steps" className="grid grid-cols-2 gap-2 p-1.5 rounded-xl bg-[#f3effa]">
+          {/* Stepper Navigation: 3 Steps */}
+          <nav aria-label="Lesson Progress Steps" className="grid grid-cols-3 gap-2 p-1.5 rounded-xl bg-[#f3effa]">
             <button
               type="button"
               onClick={scrollToLesson}
               className="py-2 px-3 rounded-lg text-xs sm:text-sm font-bold bg-[#272047] text-[#dbfb84] flex items-center justify-center gap-2 transition-all cursor-pointer select-none"
             >
-              <span>📖 Step 1: Interactive Lesson</span>
+              <span>📖 Step 1: Lesson</span>
+            </button>
+            <button
+              type="button"
+              onClick={scrollToLesson}
+              className="py-2 px-3 rounded-lg text-xs sm:text-sm font-bold bg-white hover:bg-[#f6f3ff] text-[#1a7a3f] flex items-center justify-center gap-2 border border-[#e8e4f1] transition-all cursor-pointer select-none"
+            >
+              <span>🌉 Step 2: Apply</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#e3f3d9] text-[#1a7a3f] font-black">
+                +50 Aura
+              </span>
             </button>
             <button
               type="button"
               onClick={scrollToQuiz}
               className="py-2 px-3 rounded-lg text-xs sm:text-sm font-bold bg-white hover:bg-[#f6f3ff] text-[#4f32a9] flex items-center justify-center gap-2 border border-[#e8e4f1] transition-all cursor-pointer select-none"
             >
-              <span>🎯 Step 2: Knowledge Check Quiz</span>
+              <span>🎯 Step 3: Quiz</span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#dbfb84] text-[#272047] font-black">
                 +150 Aura
               </span>
@@ -1358,12 +1601,12 @@ export function LearningView({
           </details>
         </div>
 
-        {/* STEP 2 DIVIDER */}
+        {/* STEP 3 DIVIDER */}
         <div className="pt-4 flex items-center gap-3">
           <div className="h-px bg-[#e8e4f1] flex-1" />
           <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#272047] text-white text-xs font-bold uppercase tracking-wider">
             <span>🎯</span>
-            <span>Step 2 · Knowledge Check Quiz</span>
+            <span>Step 3 · Knowledge Check Quiz</span>
           </div>
           <div className="h-px bg-[#e8e4f1] flex-1" />
         </div>

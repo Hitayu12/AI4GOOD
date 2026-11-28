@@ -24,11 +24,13 @@ describe('LearningView Component', () => {
     expect(screen.getByRole('button', { name: /Options Primer \(Educational Only\)/i })).toBeInTheDocument();
   });
 
-  it('displays lesson content, source links, and draft status badge when selecting a lesson', () => {
+  it('displays lesson content, source links, and verified curriculum badge when selecting a lesson', () => {
     render(<LearningView />);
 
     // Check initial lesson (CDs)
-    expect(screen.getByTestId('draft-status-badge')).toHaveTextContent(/Draft Content - Pending Review/i);
+    expect(screen.getByTestId('verified-curriculum-badge')).toHaveTextContent(/Verified Curriculum/i);
+    expect(screen.queryByTestId('draft-status-badge')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Draft Content/i)).not.toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: /https:\/\/www.fdic.gov\/resources\/deposit-insurance\/financial-products-insured\//i })
     ).toBeInTheDocument();
@@ -243,20 +245,20 @@ describe('LearningView Component', () => {
 
     // Shows 5 topic buttons and welcome guide
     expect(screen.getByText(/Pick a topic above to begin/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('draft-status-badge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('verified-curriculum-badge')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Submit Quiz/i })).not.toBeInTheDocument();
 
     // Clicking a topic opens the lesson
     const cdBtn = screen.getByRole('button', { name: /Certificates of Deposit \(CDs\)/i });
     fireEvent.click(cdBtn);
 
-    expect(screen.getByTestId('draft-status-badge')).toBeInTheDocument();
+    expect(screen.getByTestId('verified-curriculum-badge')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Back to all topics/i })).toBeInTheDocument();
 
     // Clicking Back to all topics closes the lesson
     fireEvent.click(screen.getByRole('button', { name: /Back to all topics/i }));
     expect(screen.getByText(/Pick a topic above to begin/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('draft-status-badge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('verified-curriculum-badge')).not.toBeInTheDocument();
   });
 
   it('awards +25 Aura once per unique Quick Check card, ignores wrong answers, dispatches storage events, and isolates storageScope', () => {
@@ -310,6 +312,49 @@ describe('LearningView Component', () => {
       expect(finalAura.points).toBe(75);
       expect(finalAura.learningAwards?.['lesson-card:stock-basics:stk-1']).toBe(25);
       expect(storageEventSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      window.removeEventListener('storage', storageEventSpy);
+    }
+  });
+
+  it('presents Bridge to Practice after completing the 4 micro-cards and awards +50 Aura', () => {
+    const storageEventSpy = vi.fn();
+    window.addEventListener('storage', storageEventSpy);
+
+    try {
+      render(<LearningView initialTopicId="cd-basics" storageScope="bridge-learner" />);
+
+      // Bridge is not visible before finishing the 4 micro-cards
+      expect(screen.queryByTestId('bridge-to-practice')).not.toBeInTheDocument();
+
+      // Advance through all 4 micro-cards
+      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Finish Lesson 🎉/i }));
+
+      // Bridge to Practice panel appears
+      const bridge = screen.getByTestId('bridge-to-practice');
+      expect(bridge).toBeInTheDocument();
+      expect(bridge).toHaveTextContent(/Bridge to Practice/i);
+      expect(bridge).toHaveTextContent(/\+50 Aura/i);
+
+      // Wrong answer gives instant feedback without awarding Aura
+      fireEvent.click(screen.getByRole('button', { name: /~\$50\.00 \(the full 12-month yield\)/i }));
+      expect(loadAuraState('bridge-learner').points).toBe(0);
+      expect(bridge).toHaveTextContent(/↺ Try other/i);
+
+      // Correct answer awards +50 Aura once and shows Take the Quiz CTA
+      fireEvent.click(screen.getByRole('button', { name: /~\$12\.50 \(90 days of interest/i }));
+      expect(loadAuraState('bridge-learner').points).toBe(50);
+      expect(loadAuraState('bridge-learner').learningAwards?.['bridge:cd-basics']).toBe(50);
+      expect(storageEventSpy).toHaveBeenCalledTimes(1);
+
+      const continueBtn = screen.getByRole('button', { name: /Awesome! Take the Quiz →/i });
+      fireEvent.click(continueBtn);
+
+      expect(screen.queryByTestId('bridge-to-practice')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Take Mastery Quiz ↓/i })).toBeInTheDocument();
     } finally {
       window.removeEventListener('storage', storageEventSpy);
     }

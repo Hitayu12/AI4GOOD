@@ -14,6 +14,12 @@ export interface AuraQuest {
   targetTab: 'home' | 'portfolio' | 'trading' | 'simulation' | 'learning' | 'calculator' | 'tutor' | 'status';
   description: string;
   icon: string;
+  /** Refresh cadence: 'daily' resets every calendar day, 'weekly' resets every week. */
+  cadence?: 'daily' | 'weekly';
+  /** If true, this quest resets daily. If false/undefined, it's a one-time quest (unless cadence === 'weekly'). */
+  daily?: boolean;
+  /** ISO date string (YYYY-MM-DD) of when this quest was last completed (for refresh logic). */
+  lastCompletedDate?: string | null;
 }
 
 export interface AuraBadge {
@@ -38,4 +44,6 @@ export interface AuraState {
   nextTierPoints: number;
   quests: AuraQuest[];
   badges: AuraBadge[];
+  /** Number of simulation sessions in which user has advanced while holding stock (for Diamond Hands badge) */
+  simulationSessionsHeld?: number;
 }

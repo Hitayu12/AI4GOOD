@@ -225,4 +225,28 @@ describe('FutureWorth learning journey', () => {
     expect(recordSection).not.toBeNull();
     expect(within(recordSection!).getByText('Learning Aura').closest('div')).toHaveTextContent('25');
   });
+
+  it('triggers session expiry cleanup on window focus when session expires during sleep or background', () => {
+    const session = {
+      user: { id: 'usr_active', email: 'active@example.com' },
+      token: 'tok_active',
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+    };
+    localStorage.setItem('futureworth_auth_session_v1', JSON.stringify(session));
+
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    render(<App />);
+
+    // Session is valid initially
+    expect(localStorage.getItem('futureworth_auth_session_v1')).not.toBeNull();
+
+    // Fast-forward past expiry (e.g. computer woke from sleep)
+    clock.mockReturnValue(Date.now() + 120000);
+
+    // Trigger focus / visibility change
+    fireEvent.focus(window);
+
+    // Session should be cleared
+    expect(localStorage.getItem('futureworth_auth_session_v1')).toBeNull();
+  });
 });

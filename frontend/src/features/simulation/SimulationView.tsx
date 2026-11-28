@@ -85,7 +85,15 @@ const PREDICTION_OPTIONS = [
 ];
 
 type ReplayWallet = { cashCents: number; positions: Position[]; transactions: Transaction[] };
-type SavedReplay = { simulations: Simulation[]; activeSimulationId: string; selectedSymbol: string; wallets: Record<string, ReplayWallet> };
+type SavedReplay = {
+  simulations: Simulation[];
+  activeSimulationId: string;
+  selectedSymbol: string;
+  wallets: Record<string, ReplayWallet>;
+  predictions?: number;
+  correctPredictions?: number;
+  streak?: number;
+};
 type PredictionOutcome = 'match' | 'miss' | 'neutral' | null;
 
 function isSavedReplay(value: unknown): value is SavedReplay {
@@ -95,7 +103,10 @@ function isSavedReplay(value: unknown): value is SavedReplay {
       && typeof sim.current_session === 'string' && typeof sim.start_session === 'string' && typeof sim.end_session === 'string')
     && value.simulations.some((sim) => sim.id === value.activeSimulationId)
     && isRecord(value.wallets) && Object.values(value.wallets).every((wallet) => isRecord(wallet)
-      && typeof wallet.cashCents === 'number' && Array.isArray(wallet.positions) && Array.isArray(wallet.transactions));
+      && typeof wallet.cashCents === 'number' && Array.isArray(wallet.positions) && Array.isArray(wallet.transactions))
+    && (value.predictions === undefined || typeof value.predictions === 'number')
+    && (value.correctPredictions === undefined || typeof value.correctPredictions === 'number')
+    && (value.streak === undefined || typeof value.streak === 'number');
 }
 
 export function formatUSD(dollars: number): string {
@@ -612,9 +623,9 @@ export function SimulationView({
   const [prediction, setPrediction] = useState<-1 | 0 | 1>();
   const [predictionResult, setPredictionResult] = useState('');
   const [predictionOutcome, setPredictionOutcome] = useState<PredictionOutcome>(null);
-  const [predictions, setPredictions] = useState(0);
-  const [correctPredictions, setCorrectPredictions] = useState(0);
-  const [streak, setStreak] = useState(0);
+  const [predictions, setPredictions] = useState(() => saved?.predictions ?? 0);
+  const [correctPredictions, setCorrectPredictions] = useState(() => saved?.correctPredictions ?? 0);
+  const [streak, setStreak] = useState(() => saved?.streak ?? 0);
   const [dayHoldingDelta, setDayHoldingDelta] = useState<number | null>(null);
 
   useEffect(() => {
@@ -650,14 +661,19 @@ export function SimulationView({
         activeSimulationId,
         selectedSymbol,
         wallets: wallets.current,
+        predictions,
+        correctPredictions,
+        streak,
       });
     }
-  }, [activeSimulationId, cashCents, positions, selectedSymbol, simulations, storageKey, transactions]);
+  }, [activeSimulationId, cashCents, correctPredictions, positions, predictions, selectedSymbol, simulations, storageKey, streak, transactions]);
 
+  const tradeTicketRef = useRef<HTMLElement | null>(null);
   const [orderSide, setOrderSide] = useState<'buy' | 'sell'>('buy');
   const [tradeQtyInput, setTradeQtyInput] = useState<string>('10');
   const [tradeValidationError, setTradeValidationError] = useState<string | null>(null);
   const [tradeSuccessNotice, setTradeSuccessNotice] = useState<string | null>(null);
+  const [stagedSellNotice, setStagedSellNotice] = useState<string | null>(null);
   const [tradeReceipt, setTradeReceipt] = useState<ExecutedTradeReceipt | null>(null);
 
   const liveAnnounceId = useId();
@@ -679,9 +695,6 @@ export function SimulationView({
     setPrediction(undefined);
     setPredictionResult('');
     setPredictionOutcome(null);
-    setPredictions(0);
-    setCorrectPredictions(0);
-    setStreak(0);
     setDayHoldingDelta(null);
   };
 
@@ -697,6 +710,7 @@ export function SimulationView({
       resetArcadeFeedback();
       setTradeValidationError(null);
       setTradeSuccessNotice(null);
+      setStagedSellNotice(null);
       if (onSimulationChange) {
         onSimulationChange(chosen);
       }
@@ -1056,6 +1070,7 @@ export function SimulationView({
       });
 
       questTracker.recordTrade(storageScope);
+      setStagedSellNotice(null);
 
       setTradeSuccessNotice(
         `Bought ${qty} ${selectedSymbol} @ $${price.toFixed(2)}!`
@@ -1125,6 +1140,7 @@ export function SimulationView({
       });
 
       questTracker.recordTrade(storageScope);
+      setStagedSellNotice(null);
 
       setTradeSuccessNotice(
         `Sold ${qty} ${selectedSymbol} @ $${price.toFixed(2)}!`
@@ -1138,6 +1154,11 @@ export function SimulationView({
     setTradeQtyInput(qty.toString());
     setTradeValidationError(null);
     setTradeSuccessNotice(null);
+    setStagedSellNotice(
+      `Sell order staged: ${qty} ${qty === 1 ? 'share' : 'shares'} of ${sym}. Review and click "Sell ${qty} ${sym}" below to execute.`
+    );
+    tradeTicketRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    tradeTicketRef.current?.focus?.({ preventScroll: true });
   };
 
   const parsedQty = Math.max(1, parseInt(tradeQtyInput, 10) || 1);
@@ -1758,8 +1779,10 @@ export function SimulationView({
 
           {/* MAYA (THE GIRL CHARACTER)'S QUICK TRADE CARD */}
           <section
+            ref={tradeTicketRef}
+            tabIndex={-1}
             aria-label="Simulation Paper Trading Desk"
-            className="fw-panel p-4 sm:p-5 shadow-sm space-y-3.5"
+            className="fw-panel p-4 sm:p-5 shadow-sm space-y-3.5 focus:outline-none focus:ring-2 focus:ring-[#f4c6a8]"
           >
             {/* Girl Mascot + Tip Bubble */}
             <div className="flex items-center gap-3">
@@ -1790,6 +1813,7 @@ export function SimulationView({
                 onClick={() => {
                   setOrderSide('buy');
                   setTradeValidationError(null);
+                  setStagedSellNotice(null);
                 }}
                 className={`${TACTILE_BTN_BASE} py-2 text-xs ${
                   orderSide === 'buy'
@@ -1890,6 +1914,23 @@ export function SimulationView({
               </div>
             )}
 
+            {stagedSellNotice && orderSide === 'sell' && (
+              <div
+                role="status"
+                className="p-2.5 rounded-xl bg-[#fff7ed] border-2 border-[#fdba74] text-xs font-bold text-[#9a3412] flex items-start justify-between gap-2 animate-fadeIn"
+              >
+                <span>⚡ {stagedSellNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setStagedSellNotice(null)}
+                  aria-label="Dismiss staged order notice"
+                  className="text-[#9a3412]/70 hover:text-[#9a3412] font-black shrink-0 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             {/* Big 3D Execute Order Button */}
             <button
               type="button"
@@ -1933,7 +1974,7 @@ export function SimulationView({
                   <th className="py-2.5 px-3">Avg Cost</th>
                   <th className="py-2.5 px-3">Value</th>
                   <th className="py-2.5 px-3">Profit / Loss</th>
-                  <th className="py-2.5 px-3 text-right">Quick Sell</th>
+                  <th className="py-2.5 px-3 text-right">Sell Position</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e8e4f1] font-mono">
@@ -1968,16 +2009,18 @@ export function SimulationView({
                         <button
                           type="button"
                           onClick={() => handleQuickSell(pos.symbol, 1)}
+                          title={`Stage sell 1 ${pos.symbol}`}
                           className="px-2.5 py-1 rounded-xl text-[11px] font-extrabold bg-white text-[#7b402a] border-2 border-b-[3px] border-[#f4c6a8] hover:bg-[#ffe9da] active:border-b-2 active:translate-y-0.5 cursor-pointer"
                         >
-                          Sell 1
+                          📉 Sell 1
                         </button>
                         <button
                           type="button"
                           onClick={() => handleQuickSell(pos.symbol, pos.quantity)}
+                          title={`Stage sell all ${pos.quantity} ${pos.symbol}`}
                           className="px-2.5 py-1 rounded-xl text-[11px] font-extrabold bg-[#ffe9da] text-[#7b402a] border-2 border-b-[3px] border-[#f4c6a8] hover:bg-[#ffdcc4] active:border-b-2 active:translate-y-0.5 cursor-pointer"
                         >
-                          All
+                          📉 Sell Position
                         </button>
                       </td>
                     </tr>

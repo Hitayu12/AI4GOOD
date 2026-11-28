@@ -411,4 +411,48 @@ describe('SimulationView Component', () => {
     fireEvent.click(guideBtn);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
+
+  // Additional Test 15: Sell Position stages order with banner and focuses trade ticket
+  it('15. stages sell order with confirmation banner when Sell Position is clicked', () => {
+    render(<SimulationView />);
+
+    // Buy 5 shares of AAPL first so a holding exists
+    const qtyInput = screen.getByLabelText(/Shares:/i);
+    fireEvent.change(qtyInput, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: /Buy 5 AAPL/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Got it/i }));
+
+    // Click Sell Position in holdings table
+    const sellPositionBtn = screen.getByRole('button', { name: /Sell Position/i });
+    fireEvent.click(sellPositionBtn);
+
+    expect(screen.getByText(/Sell order staged: 5 shares of AAPL/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Sell 5 AAPL/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Simulation Paper Trading Desk/i)).toHaveFocus();
+  });
+
+  // Additional Test 16: Prediction accuracy persists across stock switches and reloads
+  it('16. persists prediction win/loss accuracy in localStorage across stock switches and reloads', async () => {
+    localStorage.clear();
+    const scope = 'test-prediction-persist';
+    const service = new SimulationService();
+    const { unmount } = render(<SimulationView service={service} storageScope={scope} />);
+
+    // Make a prediction and advance
+    fireEvent.click(screen.getByRole('button', { name: /Higher/i }));
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/\/1 won/i)).toBeInTheDocument();
+    });
+
+    // Switch stock to MSFT — counter should not reset
+    fireEvent.click(screen.getByTestId('symbol-picker-MSFT'));
+    expect(screen.getByText(/\/1 won/i)).toBeInTheDocument();
+
+    // Unmount and remount with same storageScope — counter should persist from localStorage
+    unmount();
+    render(<SimulationView storageScope={scope} />);
+    expect(screen.getByText(/\/1 won/i)).toBeInTheDocument();
+  });
 });

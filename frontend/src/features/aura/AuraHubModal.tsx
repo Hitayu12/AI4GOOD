@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AuraBadge, AuraQuest, AuraState } from './auraTypes';
-import { computeTier } from './auraService';
+import { applyInfiniteRizzCheck, computeStreakMultiplier, computeTier } from './auraService';
 import { soundFx } from '../gamification/soundFxService';
 import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 import { useModalFocus } from '../../components/common/useModalFocus';
@@ -40,21 +40,25 @@ export function AuraHubModal({
     const bonus = Math.round(250 * auraState.multiplier);
     const newPoints = auraState.points + bonus;
     const newStreak = auraState.streakDays + 1;
+    const newMultiplier = Math.max(auraState.multiplier, computeStreakMultiplier(newStreak));
     const tierInfo = computeTier(newPoints);
 
-    const updated: AuraState = {
+    const updated = applyInfiniteRizzCheck({
       ...auraState,
       points: newPoints,
       streakDays: newStreak,
+      multiplier: newMultiplier,
       lastClaimDate: todayStr,
       tier: tierInfo.tier,
       level: tierInfo.level,
       nextTierPoints: tierInfo.nextTierPoints,
-    };
+    });
     onUpdateAura(updated);
     soundFx.playCoinPing();
     triggerConfetti({ particleCount: 75 });
-    setClaimCelebration(`+${bonus} AURA FARMED! 🔥 Streak increased to ${newStreak} days!`);
+    setClaimCelebration(
+      `+${bonus} AURA FARMED! 🔥 Streak: ${newStreak} days (${newMultiplier}x boost)!`
+    );
     setTimeout(() => setClaimCelebration(null), 3500);
   };
 
@@ -250,7 +254,7 @@ export function AuraHubModal({
             </div>
           )}
 
-          {/* One-time practice quests */}
+          {/* Refreshable Daily & Weekly Practice Quests */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-black text-white flex items-center gap-2">
@@ -258,48 +262,64 @@ export function AuraHubModal({
                 <span>Practice quests</span>
               </h3>
               <span className="text-[10px] text-purple-300 uppercase font-bold tracking-wider">
-                Reset Daily at Midnight UTC
+                Daily &amp; Weekly Refresh
               </span>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5">
-              {auraState.quests.map((quest: AuraQuest) => (
-                <div
-                  key={quest.id}
-                  className="p-3.5 rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 transition-all flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-2xl p-2 rounded-xl bg-slate-900 border border-slate-700 shrink-0">
-                      {quest.icon}
-                    </span>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-white">
-                          {quest.title}
-                        </span>
-                        <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40">
-                          +{quest.rewardAura} AURA
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        {quest.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onNavigateTab(quest.targetTab);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shrink-0 transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
+              {auraState.quests.map((quest: AuraQuest) => {
+                const cadenceLabel = quest.cadence === 'weekly' ? 'Weekly' : 'Daily';
+                return (
+                  <div
+                    key={quest.id}
+                    className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
+                      quest.completed
+                        ? 'bg-emerald-950/30 border-emerald-500/40'
+                        : 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/80'
+                    }`}
                   >
-                    <span>Go</span>
-                    <span>→</span>
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-3">
+                      <span className="text-2xl p-2 rounded-xl bg-slate-900 border border-slate-700 shrink-0">
+                        {quest.icon}
+                      </span>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-white">
+                            {quest.title}
+                          </span>
+                          <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                            +{Math.round(quest.rewardAura * auraState.multiplier)} AURA
+                          </span>
+                          <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase bg-slate-700/80 text-slate-300">
+                            {cadenceLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {quest.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    {quest.completed ? (
+                      <span className="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold text-xs shrink-0">
+                        ✓ Done
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onNavigateTab(quest.targetTab);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shrink-0 transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
+                      >
+                        <span>Go</span>
+                        <span>→</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 

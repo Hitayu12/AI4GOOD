@@ -1,6 +1,6 @@
 import { useState, useId, useEffect } from 'react';
 import { AuraState } from './auraTypes';
-import { computeTier, saveAuraState } from './auraService';
+import { applyInfiniteRizzCheck, computeTier, saveAuraState } from './auraService';
 import { soundFx } from '../gamification/soundFxService';
 import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 import { useModalFocus } from '../../components/common/useModalFocus';
@@ -131,7 +131,7 @@ export function DailyDropModal({
       ? Math.max(auraState.multiplier, chosenOutcome.multiplierBoost)
       : auraState.multiplier;
 
-    const updatedState: AuraState = {
+    const updatedState = applyInfiniteRizzCheck({
       ...auraState,
       points: newPoints,
       multiplier: newMultiplier,
@@ -139,7 +139,7 @@ export function DailyDropModal({
       tier: tierInfo.tier,
       level: tierInfo.level,
       nextTierPoints: tierInfo.nextTierPoints,
-    };
+    });
 
     if (!onAuraStateChange && !onUpdateAura) saveAuraState(updatedState);
     onAuraStateChange?.(updatedState);

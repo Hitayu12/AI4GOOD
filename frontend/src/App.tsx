@@ -109,6 +109,49 @@ function Icon({ path }: { path: string }) {
   return <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>;
 }
 
+function ViewSkeletonLoader({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-label={`Loading ${label}`}
+      className="fw-panel p-6 sm:p-8 space-y-6 animate-pulse"
+      data-testid="view-skeleton-loader"
+    >
+      <div className="flex items-center justify-between gap-4 border-b border-[#e8e4f1] pb-4">
+        <div className="space-y-2">
+          <div className="h-3 w-28 rounded-full bg-[#ece6fa]" />
+          <div className="h-7 w-48 sm:w-64 rounded-xl bg-[#dfd5f8]" />
+        </div>
+        <div className="h-9 w-24 rounded-xl bg-[#f0eaff]" />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="h-28 rounded-2xl bg-[#faf8ff] border border-[#e8e4f1] p-4 space-y-3">
+          <div className="h-3 w-16 rounded bg-[#ece6fa]" />
+          <div className="h-6 w-24 rounded bg-[#dfd5f8]" />
+          <div className="h-2.5 w-32 rounded bg-[#ece6fa]" />
+        </div>
+        <div className="h-28 rounded-2xl bg-[#faf8ff] border border-[#e8e4f1] p-4 space-y-3">
+          <div className="h-3 w-20 rounded bg-[#ece6fa]" />
+          <div className="h-6 w-28 rounded bg-[#dfd5f8]" />
+          <div className="h-2.5 w-36 rounded bg-[#ece6fa]" />
+        </div>
+        <div className="h-28 rounded-2xl bg-[#faf8ff] border border-[#e8e4f1] p-4 space-y-3">
+          <div className="h-3 w-14 rounded bg-[#ece6fa]" />
+          <div className="h-6 w-20 rounded bg-[#dfd5f8]" />
+          <div className="h-2.5 w-28 rounded bg-[#ece6fa]" />
+        </div>
+      </div>
+      <div className="h-44 rounded-2xl bg-[#fcfbff] border border-[#e8e4f1] p-5 space-y-3.5">
+        <div className="h-4 w-36 rounded bg-[#ded5f5]" />
+        <div className="h-3 w-full rounded bg-[#f3effa]" />
+        <div className="h-3 w-4/5 rounded bg-[#f3effa]" />
+        <div className="h-3 w-3/5 rounded bg-[#f3effa]" />
+      </div>
+      <span className="sr-only">Loading {label}…</span>
+    </div>
+  );
+}
+
 function AppContent() {
   const [page, setPage] = useState(readPage);
   const [mission, setMission] = useState<Mission>();
@@ -187,24 +230,49 @@ function AppContent() {
     setAura(loadAuraState(accountId));
   }
 
+  const handleSessionExpired = useCallback(() => {
+    try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch {}
+    accountApiClient.setToken(null);
+    defaultApiClient.setToken(null);
+    setUser(null);
+    setProfile(loadProfile());
+    restoreLocalLearning();
+    setMission(undefined);
+    setLabMission(undefined);
+    setPreset(undefined);
+    setPortfolioExample(undefined);
+    setExtras(null);
+    setSessionExpiry(undefined);
+  }, [accountApiClient]);
+
   useEffect(() => {
     if (sessionExpiry === undefined) return;
-    const timer = window.setTimeout(() => {
-      try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch {}
-      accountApiClient.setToken(null);
-      defaultApiClient.setToken(null);
-      setUser(null);
-      setProfile(loadProfile());
-      restoreLocalLearning();
-      setMission(undefined);
-      setLabMission(undefined);
-      setPreset(undefined);
-      setPortfolioExample(undefined);
-      setExtras(null);
-      setSessionExpiry(undefined);
-    }, Math.max(0, sessionExpiry - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [sessionExpiry, accountApiClient]);
+
+    const checkExpiry = () => {
+      if (Date.now() >= sessionExpiry) {
+        handleSessionExpired();
+      }
+    };
+
+    if (Date.now() >= sessionExpiry) {
+      handleSessionExpired();
+      return;
+    }
+
+    const remaining = sessionExpiry - Date.now();
+    // Cap delay to 2^31 - 1 (~24.8 days) to prevent 32-bit signed integer overflow in setTimeout
+    const safeDelay = Math.min(Math.max(0, remaining), 2_147_483_647);
+    const timer = window.setTimeout(checkExpiry, safeDelay);
+
+    window.addEventListener('focus', checkExpiry);
+    document.addEventListener('visibilitychange', checkExpiry);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', checkExpiry);
+      document.removeEventListener('visibilitychange', checkExpiry);
+    };
+  }, [sessionExpiry, handleSessionExpired]);
 
   const captureReplay = useCallback((snapshot: TradeReplay) => {
     const session = snapshot.simulation.current_session;
@@ -498,7 +566,7 @@ function AppContent() {
                 onVoteAura={(points) => setAura(addAuraPoints(loadAuraState(practiceOwner), points, practiceOwner))}
               />
             ) : page === 'daily' ? (
-              <Suspense fallback={<p role="status" className="fw-feedback">Opening daily practice…</p>}>
+              <Suspense fallback={<ViewSkeletonLoader label="daily practice" />}>
                 <DailyPracticeView key={`${practiceOwner}:${practiceDay}`} storageScope={practiceOwner} day={practiceDay} awards={aura.learningAwards}
                   onExit={() => navigate('home')} onReview={() => navigate('review')}
                   onComplete={(day) => {
@@ -508,11 +576,11 @@ function AppContent() {
                   }} />
               </Suspense>
             ) : page === 'auth' ? (
-              <Suspense fallback={<p role="status" className="fw-feedback">Opening sign-in…</p>}>
+              <Suspense fallback={<ViewSkeletonLoader label="sign-in" />}>
                 <SignInPage apiClient={accountApiClient} onGuest={() => navigate('home')} onAuthenticated={handleSignIn} />
               </Suspense>
             ) : page === 'profile' || page === 'leaderboards' ? (
-              <Suspense fallback={<p role="status" className="fw-feedback">Opening {pageLabel.toLowerCase()}…</p>}>
+              <Suspense fallback={<ViewSkeletonLoader label={pageLabel} />}>
                 {page === 'profile'
                   ? <ProfileView
                     key={user?.id ?? 'guest'} profile={profile} aura={aura} progress={progress} email={user?.email}
@@ -560,7 +628,7 @@ function AppContent() {
                     </div>
                   </div>
                 )}
-                <Suspense fallback={<p role="status" className="fw-feedback">Opening {pageLabel.toLowerCase()}…</p>}>
+                <Suspense fallback={<ViewSkeletonLoader label={pageLabel} />}>
                   {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic ?? null} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
                   {page === 'calculator' && <CalculatorView key={`${practiceOwner}:${labMission?.id ?? 'calculator'}`} preset={preset} storageScope={practiceOwner} />}
                   {page === 'simulation' && <SimulationView key={practiceOwner} storageScope={practiceOwner} />}
