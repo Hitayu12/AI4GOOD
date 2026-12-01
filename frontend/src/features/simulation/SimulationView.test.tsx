@@ -24,7 +24,7 @@ describe('SimulationView Component', () => {
     expect(badge).toHaveTextContent(/Verified Real Historical Data \(No Corporate Actions\)/i);
 
     // Source
-    expect(screen.getByTestId('dataset-source')).toHaveTextContent('Authoritative Daily OHLCV Archive');
+    expect(screen.getByTestId('dataset-source')).toHaveTextContent('Authoritative Daily Market Price Archive');
 
     // Dataset ID
     expect(screen.getByTestId('dataset-id')).toHaveTextContent(FIXTURE_DATASET_ID);
@@ -39,47 +39,48 @@ describe('SimulationView Component', () => {
     // Price-only limitation disclosure
     const disclosure = screen.getByTestId('limitation-disclosure');
     expect(disclosure).toBeInTheDocument();
-    expect(disclosure).toHaveTextContent(/Educational Price-Only Model Disclosure \(MVP\)/i);
-    expect(disclosure).toHaveTextContent(/unadjusted daily OHLCV/i);
+    expect(disclosure).toHaveTextContent(/Practice Rules:/i);
+    expect(disclosure).toHaveTextContent(/daily open, high, low, close, and volume/i);
     expect(disclosure).toHaveTextContent(/dividends and stock splits/i);
-    expect(disclosure).toHaveTextContent(/options execution are strictly excluded/i);
+    expect(disclosure).toHaveTextContent(/options execution are excluded/i);
+    expect(screen.getByText(/Price History & Order Log/i)).toBeInTheDocument();
   });
 
-  // Test 2: Time cursor banner shows current session and simulated UTC close
-  it('2. verifies time cursor banner shows current session, simulated UTC close, status, and version', () => {
+  // Test 2: Teen HUD shows current session, Day X / N, Net Worth, Cash Left, and Streak without dev clutter
+  it('2. verifies teen HUD shows Day X / N, Net Worth, Cash Left, and Streak without dev badges', () => {
     render(<SimulationView />);
 
     const banner = screen.getByTestId('time-cursor-banner');
     expect(banner).toBeInTheDocument();
 
-    // Current session date
-    const sessionElem = screen.getByTestId('cursor-current-session');
-    expect(sessionElem).toHaveTextContent('2024-01-02');
+    // Current session date & UTC close timestamp
+    expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
+    expect(screen.getByTestId('cursor-current-time')).toHaveTextContent('2024-01-02T21:00:00Z');
 
-    // UTC close timestamp
-    const timeElem = screen.getByTestId('cursor-current-time');
-    expect(timeElem).toHaveTextContent('2024-01-02T21:00:00Z');
+    // Teen HUD metrics
+    expect(screen.getByTestId('hud-day-counter')).toHaveTextContent('Day 1 / 5');
+    expect(screen.getByTestId('hud-net-worth')).toHaveTextContent('Net Worth:');
+    expect(screen.getByTestId('hud-cash-left')).toHaveTextContent('Cash Left:');
+    expect(screen.getByTestId('hud-streak')).toHaveTextContent('0 Streak');
 
-    // Status badge
-    const statusBadge = screen.getByTestId('simulation-status-badge');
-    expect(statusBadge).toHaveTextContent('Active');
-
-    // Version
-    const versionElem = screen.getByTestId('simulation-version');
-    expect(versionElem).toHaveTextContent('v1');
+    // Dev badges removed
+    expect(screen.queryByText('Curriculum Time Cursor')).toBeNull();
+    expect(screen.queryByTestId('simulation-version')).toBeNull();
+    expect(screen.queryByText('Active')).toBeNull();
   });
 
-  // Test 3: "Advance Session" updates the cursor and increments the version
-  it('3. verifies "Advance Session" updates the cursor to next session and increments the version', async () => {
+  // Test 3: "Next Day →" updates the cursor and advances the simulation
+  it('3. verifies "Next Day →" updates the cursor to next session and calls onAdvance with incremented version', async () => {
     const onAdvanceSpy = vi.fn();
     render(<SimulationView onAdvance={onAdvanceSpy} />);
 
     // Initial state check
     expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
-    expect(screen.getByTestId('simulation-version')).toHaveTextContent('v1');
+    expect(screen.getByTestId('hud-day-counter')).toHaveTextContent('Day 1 / 5');
 
-    // Click "Advance Session"
+    // Click "Next Day →"
     const advanceBtn = screen.getByTestId('advance-session-btn');
+    expect(advanceBtn).toHaveTextContent('Next Day →');
     expect(advanceBtn).not.toBeDisabled();
     fireEvent.click(advanceBtn);
 
@@ -89,7 +90,7 @@ describe('SimulationView Component', () => {
     });
 
     expect(screen.getByTestId('cursor-current-time')).toHaveTextContent('2024-01-03T21:00:00Z');
-    expect(screen.getByTestId('simulation-version')).toHaveTextContent('v2');
+    expect(screen.getByTestId('hud-day-counter')).toHaveTextContent('Day 2 / 5');
     expect(onAdvanceSpy).toHaveBeenCalledTimes(1);
     expect(onAdvanceSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -118,7 +119,7 @@ describe('SimulationView Component', () => {
     // Locked banner and placeholders must be present
     const lockBanner = screen.getByTestId('future-data-locked-banner');
     expect(lockBanner).toBeInTheDocument();
-    expect(lockBanner).toHaveTextContent(/Future prices are locked until the session is advanced/i);
+    expect(lockBanner).toHaveTextContent(/Future prices stay locked until you advance/i);
     expect(screen.getByTestId('locked-session-2024-01-03')).toBeInTheDocument();
     expect(screen.getByTestId('locked-session-2024-01-04')).toBeInTheDocument();
 
@@ -138,8 +139,8 @@ describe('SimulationView Component', () => {
     expect(screen.getByTestId('locked-session-2024-01-04')).toBeInTheDocument();
   });
 
-  // Test 5: Advancing a completed simulation displays the appropriate completed status/alert and disables further advances
-  it('5. disables advance button when simulation status is completed and displays completed status/alert', async () => {
+  // Test 5: Advancing a completed simulation displays the appropriate completed status/rank and disables further advances
+  it('5. disables advance button when simulation status is completed and displays completion rank', async () => {
     const completedSim: Simulation = {
       ...INITIAL_SIMULATION_FIXTURE,
       id: 'sim_completed_test',
@@ -155,18 +156,19 @@ describe('SimulationView Component', () => {
     // Status badge must show Completed
     const statusBadge = screen.getByTestId('simulation-status-badge');
     expect(statusBadge).toHaveTextContent('Completed');
+    expect(screen.getByTestId('completion-rank-badge')).toHaveTextContent(/Rank B/i);
 
-    // Advance button must be disabled
+    // Advance & skip buttons must be disabled
     const advanceBtn = screen.getByTestId('advance-session-btn');
     expect(advanceBtn).toBeDisabled();
     expect(advanceBtn).toHaveTextContent('Simulation Completed');
+    expect(screen.getByTestId('skip-5-days-btn')).toBeDisabled();
 
     // Triggering click anyway (e.g. programmatically) does not advance
     fireEvent.click(advanceBtn);
 
     // Expect cursor to remain unchanged
     expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-08');
-    expect(screen.getByTestId('simulation-version')).toHaveTextContent('v5');
   });
 
   // Test 6: Time never advances automatically on mount
@@ -184,7 +186,7 @@ describe('SimulationView Component', () => {
     expect(onAdvanceSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
     expect(screen.getByTestId('cursor-current-time')).toHaveTextContent('2024-01-02T21:00:00Z');
-    expect(screen.getByTestId('simulation-version')).toHaveTextContent('v1');
+    expect(screen.getByTestId('hud-day-counter')).toHaveTextContent('Day 1 / 5');
   });
 
   // Additional Test 7: Starting cash validation and simulation creation
@@ -244,7 +246,7 @@ describe('SimulationView Component', () => {
 
     // Initially simA is active
     expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
-    expect(screen.getByTestId('simulation-version')).toHaveTextContent('v1');
+    expect(screen.getByTestId('hud-day-counter')).toHaveTextContent('Day 1 / 5');
 
     // Switch to simB via dropdown
     const select = screen.getByTestId('simulation-select');
@@ -253,7 +255,7 @@ describe('SimulationView Component', () => {
     // Expect cursor to reflect simB
     expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-04');
     expect(screen.getByTestId('cursor-current-time')).toHaveTextContent('2024-01-04T21:00:00Z');
-    expect(screen.getByTestId('simulation-version')).toHaveTextContent('v3');
+    expect(screen.getByTestId('hud-day-counter')).toHaveTextContent('Day 3 / 5');
   });
 
   // Additional Test 9: Stale version 409 conflict error alert
@@ -301,7 +303,7 @@ describe('SimulationView Component', () => {
     render(<SimulationView />);
 
     // Check initial cash ($1,000,000.00 fixture default) and empty holdings
-    expect(screen.getByText(/Cash Balance/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cash Left:/i)).toBeInTheDocument();
     expect(screen.getAllByText(/\$1,000,000\.00/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/No stocks owned in this simulation yet/i)).toBeInTheDocument();
 
@@ -321,8 +323,9 @@ describe('SimulationView Component', () => {
     fireEvent.click(closeBtn);
     expect(screen.queryByTestId('trade-confirmation-modal')).toBeNull();
 
-    // Verify holding table now shows AAPL with 10 shares
-    expect(screen.getByText(/Active Simulation Holdings/i)).toBeInTheDocument();
+    // Verify holding table now shows AAPL with 10 shares and teen copy
+    expect(screen.getByText(/Your Stocks/i)).toBeInTheDocument();
+    expect(screen.getByText(/You own: 10 shares/i)).toBeInTheDocument();
     const holdingsTable = screen.getByLabelText(/Simulation Holdings Table/i);
     expect(holdingsTable).toBeInTheDocument();
     expect(holdingsTable).toHaveTextContent('AAPL');
@@ -369,14 +372,14 @@ describe('SimulationView Component', () => {
     // Click extend calendar
     fireEvent.click(extendBtn);
 
-    // After extension, status becomes active again and advance button becomes enabled
+    // After extension, completed badge clears and Next Day button becomes enabled
     await waitFor(() => {
-      expect(screen.getByTestId('simulation-status-badge')).toHaveTextContent('Active');
+      expect(screen.queryByTestId('simulation-status-badge')).toBeNull();
     });
 
     const advanceBtn = screen.getByTestId('advance-session-btn');
     expect(advanceBtn).not.toBeDisabled();
-    expect(advanceBtn).toHaveTextContent(/Advance Session/i);
+    expect(advanceBtn).toHaveTextContent(/Next Day/i);
   });
 
   // Additional Test 13: Reset to Day 1 restores start session and active status
@@ -397,7 +400,7 @@ describe('SimulationView Component', () => {
     // Cursor resets to 2024-01-02
     await waitFor(() => {
       expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
-      expect(screen.getByTestId('simulation-version')).toHaveTextContent('v1');
+      expect(screen.getByTestId('hud-day-counter')).toHaveTextContent('Day 1 / 5');
     });
   });
 
@@ -469,12 +472,12 @@ describe('SimulationView Component', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('dataset-type-badge')).toHaveTextContent(
-        /Historical \+ Simulated Extension \(No Corporate Actions\)/i
+        /Historical \+ Practice Extension \(No Corporate Actions\)/i
       );
     });
 
     expect(screen.getByTestId('simulated-extension-notice')).toHaveTextContent(/prices after 2024-01-08 are simulated/i);
-    expect(screen.getByTestId('limitation-disclosure')).toHaveTextContent(/Simulated Extension Active/i);
+    expect(screen.getByTestId('limitation-disclosure')).toHaveTextContent(/Practice Extension Active/i);
   });
 
   // Additional Test 18: Starting a new simulation or resetting resets prediction streak/score
@@ -492,13 +495,13 @@ describe('SimulationView Component', () => {
       expect(screen.getByText(/\/1 won/i)).toBeInTheDocument();
     });
 
-    // Create a new simulation run — prediction score/streak should reset (0 predictions, badge hidden)
+    // Create a new simulation run — prediction score/streak should reset (0 predictions, 0 Streak)
     fireEvent.click(screen.getByTestId('toggle-create-sim-btn'));
     fireEvent.click(screen.getByTestId('submit-create-sim-btn'));
 
     await waitFor(() => {
       expect(screen.queryByText(/\d+\/\d+ won/i)).toBeNull();
-      expect(screen.queryByText(/streak/i)).toBeNull();
+      expect(screen.getByTestId('hud-streak')).toHaveTextContent('0 Streak');
     });
 
     // Make a prediction in the new run — should start at /1 won (not carry over /2 won)
@@ -514,7 +517,65 @@ describe('SimulationView Component', () => {
 
     await waitFor(() => {
       expect(screen.queryByText(/\d+\/\d+ won/i)).toBeNull();
-      expect(screen.queryByText(/streak/i)).toBeNull();
+      expect(screen.getByTestId('hud-streak')).toHaveTextContent('0 Streak');
     });
+  });
+
+  // Additional Test 19: Max Buy does not force 1 when 0 shares are affordable
+  it('19. sets Max Buy to 0 (never forcing 1) when cash is insufficient for 1 share', () => {
+    const lowCashSim: Simulation = {
+      ...INITIAL_SIMULATION_FIXTURE,
+      id: 'sim_low_cash',
+      initial_cash: 10_000, // $100.00 (< AAPL $184.53)
+    };
+
+    render(<SimulationView initialSimulations={[lowCashSim]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Max Buy' }));
+    const qtyInput = screen.getByLabelText(/Shares:/i) as HTMLInputElement;
+    expect(qtyInput.value).toBe('0');
+    expect(screen.getByText(/Not enough cash to buy 1 share/i)).toBeInTheDocument();
+  });
+
+  // Additional Test 20: MarketReplayChart hover delta compares hovered bar against previous bar
+  it('20. compares hovered chart bar against its immediate prior bar instead of second-to-last bar', async () => {
+    render(<SimulationView />);
+
+    // Advance twice so 3 bars are visible:
+    // 2024-01-02 close 184.53
+    // 2024-01-03 close 183.15 (delta vs Jan 2 = -1.38)
+    // 2024-01-04 close 180.82 (delta vs Jan 3 = -2.33)
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-03');
+    });
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-04');
+    });
+
+    // Default latest delta (Jan 4 vs Jan 3) = -2.33
+    expect(screen.getByTestId('chart-delta-pill')).toHaveTextContent('-2.33');
+
+    // Hover Jan 3 bar (index 1) -> should compare Jan 3 (183.15) against Jan 2 (184.53) = -1.38
+    const hitJan3 = screen.getByTestId('chart-hit-2024-01-03');
+    fireEvent.mouseEnter(hitJan3.parentElement!);
+    expect(screen.getByTestId('chart-delta-pill')).toHaveTextContent('-1.38');
+  });
+
+  // Additional Test 21: Skip 5 Days advances cleanly to completion and shows Run Target & Rank
+  it('21. skips up to 5 days cleanly without future leakage and displays Run Target & Rank on completion', async () => {
+    const service = new SimulationService();
+    render(<SimulationView service={service} />);
+
+    fireEvent.click(screen.getByTestId('skip-5-days-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-08');
+      expect(screen.getByTestId('simulation-status-badge')).toHaveTextContent('Completed');
+    });
+
+    expect(screen.getByTestId('completion-rank-badge')).toHaveTextContent(/Rank B/i);
+    expect(screen.getByTestId('run-target-summary')).toHaveTextContent(/Run Target:/i);
   });
 });

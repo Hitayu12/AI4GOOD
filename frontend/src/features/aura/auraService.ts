@@ -101,7 +101,7 @@ export const INITIAL_BADGES: AuraBadge[] = [
     auraBonus: 750,
     unlocked: false,
     icon: '💎',
-    criteria: 'Simulated multi-day holding across market cycles.',
+    criteria: 'Hold stocks across 3+ Market Replay days.',
   },
   {
     id: 'badge-compound-king',
@@ -114,12 +114,21 @@ export const INITIAL_BADGES: AuraBadge[] = [
   },
   {
     id: 'badge-zero-leak',
-    title: 'Zero Lookahead Oracle',
-    tagline: 'No Future Bias',
+    title: 'Market Mastery Oracle',
+    tagline: '100% Quiz Perfection',
     auraBonus: 1000,
     unlocked: false,
     icon: '🔮',
-    criteria: 'Tested an investing strategy using historical close limits only.',
+    criteria: 'Scored 100% on a financial literacy quiz.',
+  },
+  {
+    id: 'badge-lucky-bull',
+    title: 'Lucky Bull',
+    tagline: 'Mystery Crate Winner',
+    auraBonus: 0,
+    unlocked: false,
+    icon: '🍀',
+    criteria: 'Pulled an Epic or Legendary drop from the Daily Mystery Crate.',
   },
   {
     id: 'badge-infinite-rizz',
@@ -140,9 +149,13 @@ export function computeStreakMultiplier(streakDays: number): number {
   return 1.0;
 }
 
-/** Returns today's date as an ISO date string (YYYY-MM-DD). */
+/** Returns today's local date as an ISO date string (YYYY-MM-DD). */
 function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 /** Returns an ISO Monday-based week identifier (YYYY-Www) for a YYYY-MM-DD date string. */
@@ -243,7 +256,10 @@ export function computeTier(points: number): { tier: AuraTier; level: number; ne
   } else if (points < 10000) {
     return { tier: 'Sigma Investor 🗿', level: 4, nextTierPoints: 10000 };
   } else {
-    return { tier: 'Infinite Aura Gigachad 👑', level: 5, nextTierPoints: 25000 };
+    const prestigeOffset = Math.floor((points - 10000) / 15000);
+    const level = 5 + prestigeOffset;
+    const nextTierPoints = 10000 + (prestigeOffset + 1) * 15000;
+    return { tier: 'Infinite Aura Gigachad 👑', level, nextTierPoints };
   }
 }
 

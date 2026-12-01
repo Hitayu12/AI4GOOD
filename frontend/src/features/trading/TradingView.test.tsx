@@ -1,6 +1,8 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import { TradingView } from './TradingView';
+import { TradingView, TradeReplay } from './TradingView';
+import { TradingService } from './tradingService';
+import { INITIAL_SIMULATION_FIXTURE } from '../simulation/simulationFixtures';
 import { MarketDataBar, Position } from './tradingTypes';
 
 describe('TradingView Component — Paper Trading Interface', () => {
@@ -354,5 +356,113 @@ describe('TradingView Component — Paper Trading Interface', () => {
     // Now advance past day 5 into day 6 (2024-01-09)
     fireEvent.click(screen.getByTestId('advance-session-btn'));
     expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-09');
+  });
+
+  // Test 11: Avoids double cents conversion for $10,000 (1_000_000 cents) matching initialSimulation.initial_cash
+  it('11. converts $10,000 simulation initial_cash (1_000_000 cents) without double cents multiplication', () => {
+    render(
+      <TradingView
+        initialSimulation={{ ...INITIAL_SIMULATION_FIXTURE, initial_cash: 1_000_000 }}
+        initialCash={1_000_000}
+      />
+    );
+
+    expect(screen.getByTestId('cash-balance')).toHaveTextContent('$10,000.00');
+    expect(screen.getByTestId('total-equity')).toHaveTextContent('$10,000.00');
+  });
+
+  // Test 12: External replay prop changes sync into state when switching runs
+  it('12. syncs external replay prop changes into state when switching runs', () => {
+    const runA: TradeReplay = {
+      simulation: { ...INITIAL_SIMULATION_FIXTURE, id: 'run_a', current_session: '2024-01-02' },
+      startingCashCents: 1_000_000,
+      cashCents: 1_000_000,
+      positions: [],
+      orders: [],
+      transactions: [],
+    };
+    const runB: TradeReplay = {
+      simulation: { ...INITIAL_SIMULATION_FIXTURE, id: 'run_b', current_session: '2024-01-04', version: 3 },
+      startingCashCents: 500_000,
+      cashCents: 250_000,
+      positions: [
+        {
+          symbol: 'MSFT',
+          quantity: 1,
+          cost_basis: '360.000000',
+          market_price: '367.940000',
+          market_value: '367.94',
+          unrealized_pnl: '7.94',
+        },
+      ],
+      orders: [],
+      transactions: [],
+    };
+
+    const { rerender } = render(<TradingView replay={runA} />);
+    expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
+    expect(screen.getByTestId('cash-balance')).toHaveTextContent('$10,000.00');
+
+    rerender(<TradingView replay={runB} />);
+    expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-04');
+    expect(screen.getByTestId('cash-balance')).toHaveTextContent('$2,500.00');
+    expect(screen.getByTestId('holding-row-MSFT')).toBeInTheDocument();
+  });
+
+  // Test 13: Max Afford uses integer cents division (avoids float undercount like 8.70 / 2.90 -> 2.9999999999999996)
+  it('13. calculates Max Afford using integer cents without floating-point undercount', () => {
+    const floatTrapBars: Record<string, MarketDataBar[]> = {
+      AAPL: [
+        {
+          session_date: '2024-01-02',
+          available_at: '2024-01-02T21:00:00Z',
+          open: '2.900000',
+          high: '2.950000',
+          low: '2.850000',
+          close: '2.900000',
+          volume: 100000,
+        },
+      ],
+    };
+
+    render(<TradingView initialCash={8.7} customMarketData={floatTrapBars} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Max Afford' }));
+    expect((screen.getByTestId('quantity-input') as HTMLInputElement).value).toBe('3');
+  });
+
+  // Test 14: Service/UI stay synced on cancel, extend, and reset, and teen-friendly replay labels render
+  it('14. keeps TradingService synced on cancel/extend/reset and renders clean replay labels', async () => {
+    const service = new TradingService();
+    render(<TradingView initialCash={10_000} service={service} />);
+
+    expect(screen.getByText('Historical Replay Mode')).toBeInTheDocument();
+    expect(screen.getByTestId('advance-session-btn')).toHaveTextContent('Next Day & Fill Order');
+
+    // Queue pending order and verify service has it, then cancel and verify removal
+    fireEvent.click(screen.getByTestId('submit-order-btn'));
+    let serviceOrders = await service.getOrders(INITIAL_SIMULATION_FIXTURE.id);
+    expect(serviceOrders).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /cancel practice order/i }));
+    serviceOrders = await service.getOrders(INITIAL_SIMULATION_FIXTURE.id);
+    expect(serviceOrders).toHaveLength(0);
+
+    // Advance then extend and verify service simulation stays aligned
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+    expect((await service.getSimulation(INITIAL_SIMULATION_FIXTURE.id)).current_session).toBe('2024-01-03');
+
+    fireEvent.click(screen.getByTestId('extend-trading-sim-btn'));
+    await waitFor(async () => {
+      const extendedSim = await service.getSimulation(INITIAL_SIMULATION_FIXTURE.id);
+      expect(extendedSim.end_session > '2024-01-08').toBe(true);
+    });
+
+    fireEvent.click(screen.getByTestId('reset-trading-sim-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
+    });
+    const resetSim = await service.getSimulation(INITIAL_SIMULATION_FIXTURE.id);
+    expect(resetSim.current_session).toBe('2024-01-02');
+    expect(resetSim.version).toBe(1);
   });
 });

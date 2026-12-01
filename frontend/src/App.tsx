@@ -309,11 +309,28 @@ function AppContent() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [toolsOpen]);
   useEffect(() => {
-    const refresh = () => setNow(Date.now());
-    const timer = window.setInterval(refresh, 30_000);
+    const refresh = () => {
+      setNow(Date.now());
+      if (document.visibilityState !== 'hidden') {
+        const refreshed = loadAuraState(practiceOwner);
+        setAura((current) => (
+          JSON.stringify(current.quests) !== JSON.stringify(refreshed.quests) ||
+          current.points !== refreshed.points ||
+          current.streakDays !== refreshed.streakDays
+            ? refreshed
+            : current
+        ));
+      }
+    };
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     window.addEventListener('focus', refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, []);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [practiceOwner]);
   useEffect(() => {
     let active = true;
     const sync = () => queueMicrotask(() => { if (active) setAura(loadAuraState(practiceOwner)); });
@@ -448,7 +465,12 @@ function AppContent() {
     try {
       affiliation = await accountApiClient.setSchoolAffiliation(toAffiliation(next));
     } catch (err) {
-      if (err instanceof ApiError && [401, 403].includes(err.status)) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleSessionExpired();
+        notify({ type: 'warning', title: 'Session expired', message: 'Your session expired. Please sign in again.' });
+        throw err;
+      }
+      if (err instanceof ApiError && err.status === 403) {
         throw err;
       }
       affiliation = toAffiliation(next);
@@ -601,6 +623,8 @@ function AppContent() {
                     <button type="button" className="fw-quiet" onClick={() => void toggleService()}>Use {fixtureMode ? 'connected service' : 'demo data'}</button>
                     {!fixtureMode && <button type="button" className="fw-quiet" onClick={() => void checkHealth()}>Check connection</button>}
                     <button type="button" className="fw-quiet" onClick={() => { soundFx.setMuted(!muted); setMuted(!muted); }}>{muted ? 'Enable sounds' : 'Mute sounds'}</button>
+                    <button type="button" className="fw-quiet" onClick={() => navigate('home')}>Back to Home</button>
+                    <button type="button" className="fw-quiet" onClick={() => navigate('missions')}>Open Missions</button>
                   </div>
                 </div>
               </section>

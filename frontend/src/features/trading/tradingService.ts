@@ -196,11 +196,25 @@ export class TradingService extends SimulationService {
     return super.createSimulation(params);
   }
 
+  public override extendSimulationSync(id: string, additionalDays: number = 30): Simulation {
+    if (this.externalSimService) {
+      return this.externalSimService.extendSimulationSync(id, additionalDays);
+    }
+    return super.extendSimulationSync(id, additionalDays);
+  }
+
   public override async extendSimulation(id: string, additionalDays: number = 30): Promise<Simulation> {
     if (this.externalSimService) {
       return this.externalSimService.extendSimulation(id, additionalDays);
     }
     return super.extendSimulation(id, additionalDays);
+  }
+
+  public override resetSimulationSync(id: string): Simulation {
+    if (this.externalSimService) {
+      return this.externalSimService.resetSimulationSync(id);
+    }
+    return super.resetSimulationSync(id);
   }
 
   public override async resetSimulation(id: string): Promise<Simulation> {
@@ -319,6 +333,20 @@ export class TradingService extends SimulationService {
     const list = (this.ordersMap.get(simulationId) || []).map((o) => ({ ...o }));
     (list as unknown as { items: Order[] }).items = list;
     return list as Order[] & { items: Order[] };
+  }
+
+  public setOrders(simulationId: string, orders: Order[]): void {
+    this.ordersMap.set(
+      simulationId,
+      orders.map((o) => ({ ...o }))
+    );
+  }
+
+  public setTransactions(simulationId: string, transactions: Transaction[]): void {
+    this.transactionsMap.set(
+      simulationId,
+      transactions.map((t) => ({ ...t }))
+    );
   }
 
   /**

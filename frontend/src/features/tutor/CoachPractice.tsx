@@ -1,15 +1,29 @@
 import { useState } from 'react';
 
+type PracticeTab = 'learning' | 'calculator' | 'simulation' | 'trading' | 'portfolio';
+
 const cases = [
   { id: 'cash', label: 'Savings', question: 'I need money for a laptop soon. Which detail changes my choice most?', options: ['When I need the money', 'What a friend bought last month'], correct: 0,
-    response: 'Start with the deadline. If it comes before the CD matures, compare the withdrawal terms with flexible savings.', next: 'learning' },
+    response: 'Start with the deadline. If it comes before the CD matures, compare the withdrawal terms with flexible savings.', next: 'learning' as const },
   { id: 'growth', label: 'Compounding', question: 'I want to see what compounding adds. Which comparison isolates it?', options: ['Change the rate and the deposit together', 'Keep deposits the same and compare 0% with a positive rate'], correct: 1,
-    response: 'Keep the deposits and timeline fixed. The difference then comes from the rate and compounding.', next: 'calculator' },
+    response: 'Keep the deposits and timeline fixed. The difference then comes from the rate and compounding.', next: 'calculator' as const },
   { id: 'risk', label: 'Diversification', question: 'One company just dropped. What tells me how much that affects the whole portfolio?', options: ['The company’s share of the portfolio', 'The number of trades I made this week'], correct: 0,
-    response: 'Weight is the key. A holding that represents 20% of the portfolio and falls 10% contributes a 2% portfolio drop if everything else is flat.', next: 'portfolio' },
-] as const;
+    response: 'Weight is the key. A holding that represents 20% of the portfolio and falls 10% contributes a 2% portfolio drop if everything else is flat.', next: 'portfolio' as const },
+  { id: 'replay', label: 'Market Replay', question: 'In Market Replay, why are future market prices hidden while you decide?', options: ['So you practice real decisions without peeking ahead', 'Because the chart failed to load'], correct: 0,
+    response: 'Real investing happens without knowing tomorrow’s close. Market Replay hides future candles so you can test your judgment honestly.', next: 'simulation' as const },
+  { id: 'trading', label: 'Trade Lab', question: 'You submit a practice buy order after today’s close. When does it fill?', options: ['At the next session open price', 'At yesterday’s lowest price'], correct: 0,
+    response: 'Orders placed between sessions queue and fill at the next session open, modeling overnight price gaps.', next: 'trading' as const },
+];
 
-export function CoachPractice({ onPractice }: { onPractice: (tab: 'learning' | 'calculator' | 'portfolio') => void }) {
+const practiceTools: Array<{ id: PracticeTab; label: string }> = [
+  { id: 'learning', label: 'Lessons' },
+  { id: 'calculator', label: 'Calculator' },
+  { id: 'simulation', label: 'Market Replay' },
+  { id: 'trading', label: 'Trade Lab' },
+  { id: 'portfolio', label: 'Portfolio' },
+];
+
+export function CoachPractice({ onPractice }: { onPractice: (tab: PracticeTab) => void }) {
   const [active, setActive] = useState<(typeof cases)[number]>(cases[0]);
   const [response, setResponse] = useState<number>();
 
@@ -30,6 +44,13 @@ export function CoachPractice({ onPractice }: { onPractice: (tab: 'learning' | '
         </p>
         <button type="button" className="fw-button" onClick={() => onPractice(active.next)}>Try it with a tool</button>
       </>}
+      <div className="fw-board-filters mt-4 pt-3 border-t border-slate-200/70" role="group" aria-label="Practice tools">
+        {practiceTools.map((tool) => (
+          <button key={tool.id} type="button" className="fw-quiet" onClick={() => onPractice(tool.id)}>
+            {tool.label}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

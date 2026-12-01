@@ -1,11 +1,13 @@
 import { useState, useId } from 'react';
 import { AuraState } from '../aura/auraTypes';
+import { addAuraPoints, loadAuraState } from '../aura/auraService';
 import { soundFx } from '../gamification/soundFxService';
 
 export interface RivalLeaderboardModalProps {
   isOpen: boolean;
   onClose: () => void;
   auraState: AuraState;
+  onUpdateAura?: (updated: AuraState) => void;
 }
 
 interface RivalCompetitor {
@@ -19,7 +21,7 @@ interface RivalCompetitor {
   isUser?: boolean;
 }
 
-const STATIC_RIVALS: Omit<RivalCompetitor, 'rank'>[] = [
+const WEEKLY_RIVALS: Omit<RivalCompetitor, 'rank'>[] = [
   {
     id: 'rival-1',
     username: 'AlphaWolf_NYC',
@@ -34,7 +36,7 @@ const STATIC_RIVALS: Omit<RivalCompetitor, 'rank'>[] = [
     avatar: '🤖',
     points: 11450,
     streakDays: 9,
-    strategy: 'Zero-Lookahead Sim',
+    strategy: 'Market Replay Sim',
   },
   {
     id: 'rival-3',
@@ -70,15 +72,126 @@ const STATIC_RIVALS: Omit<RivalCompetitor, 'rank'>[] = [
   },
 ];
 
+const ALLTIME_RIVALS: Omit<RivalCompetitor, 'rank'>[] = [
+  {
+    id: 'alltime-1',
+    username: 'BuffettJr_2026',
+    avatar: '👑',
+    points: 42600,
+    streakDays: 45,
+    strategy: 'Long-Term Index Compounding',
+  },
+  {
+    id: 'alltime-2',
+    username: 'AlphaWolf_NYC',
+    avatar: '🐺',
+    points: 31400,
+    streakDays: 28,
+    strategy: 'NVDA & Tech Momentum',
+  },
+  {
+    id: 'alltime-3',
+    username: 'DividendDuke',
+    avatar: '💎',
+    points: 24950,
+    streakDays: 21,
+    strategy: 'DRIP & Treasury Ladders',
+  },
+  {
+    id: 'alltime-4',
+    username: 'BobaCompoundingQueen',
+    avatar: '🧋',
+    points: 18200,
+    streakDays: 19,
+    strategy: 'HYSA & S&P 500 DCA',
+  },
+  {
+    id: 'alltime-5',
+    username: 'ETF_Navigator',
+    avatar: '🧭',
+    points: 9650,
+    streakDays: 11,
+    strategy: 'Global Core Satellite',
+  },
+];
+
+const COLLEGIATE_RIVALS: Omit<RivalCompetitor, 'rank'>[] = [
+  {
+    id: 'col-1',
+    username: 'SternBull_NYU',
+    avatar: '🗽',
+    points: 13200,
+    streakDays: 14,
+    strategy: 'NYU Finance Club',
+  },
+  {
+    id: 'col-2',
+    username: 'MIT_QuantDuck',
+    avatar: '🦆',
+    points: 10850,
+    streakDays: 10,
+    strategy: 'MIT Sloan Quant',
+  },
+  {
+    id: 'col-3',
+    username: 'UCLA_BruinSaver',
+    avatar: '🐻',
+    points: 7400,
+    streakDays: 8,
+    strategy: 'UCLA Campus League',
+  },
+  {
+    id: 'col-4',
+    username: 'UT_LonghornETF',
+    avatar: '🤘',
+    points: 5150,
+    streakDays: 6,
+    strategy: 'UT Austin Investors',
+  },
+  {
+    id: 'col-5',
+    username: 'Howard_WealthLab',
+    avatar: '🎓',
+    points: 3100,
+    streakDays: 5,
+    strategy: 'Howard FinLit Cohort',
+  },
+];
+
+const ROSTERS_BY_TAB: Record<'weekly' | 'alltime' | 'collegiate', Omit<RivalCompetitor, 'rank'>[]> = {
+  weekly: WEEKLY_RIVALS,
+  alltime: ALLTIME_RIVALS,
+  collegiate: COLLEGIATE_RIVALS,
+};
+
+function getSundayUtcCountdown(now: Date = new Date()): string {
+  const day = now.getUTCDay();
+  const daysUntilSundayEnd = day === 0 ? 1 : 8 - day;
+  const target = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + daysUntilSundayEnd,
+    0, 0, 0, 0
+  );
+  const diffMs = Math.max(0, target - now.getTime());
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  return `${days}d ${hours}h ${minutes}m`;
+}
+
 export function RivalLeaderboardModal({
   isOpen,
   onClose,
   auraState,
+  onUpdateAura,
 }: RivalLeaderboardModalProps) {
   const titleId = useId();
   const descId = useId();
   const [activeTab, setActiveTab] = useState<'weekly' | 'alltime' | 'collegiate'>('weekly');
   const [challengedRival, setChallengedRival] = useState<string | null>(null);
+  const [dueledIds, setDueledIds] = useState<Record<string, boolean>>({});
 
   if (!isOpen) return null;
 
@@ -93,18 +206,28 @@ export function RivalLeaderboardModal({
     isUser: true,
   };
 
-  const allCompetitors = [...STATIC_RIVALS, userEntry].sort((a, b) => b.points - a.points);
+  const tabRoster = ROSTERS_BY_TAB[activeTab];
+  const allCompetitors = [...tabRoster, userEntry].sort((a, b) => b.points - a.points);
   const rankedRoster: RivalCompetitor[] = allCompetitors.map((comp, idx) => ({
     ...comp,
     rank: idx + 1,
   }));
 
   const userRank = rankedRoster.find((r) => r.isUser)?.rank ?? 4;
+  const countdownLabel = getSundayUtcCountdown();
 
-  const handleChallenge = (username: string) => {
+  const handleChallenge = (competitorId: string, username: string) => {
+    if (dueledIds[competitorId]) return;
     soundFx.playTactileClick();
     soundFx.playCoinPing();
+    setDueledIds((prev) => ({ ...prev, [competitorId]: true }));
     setChallengedRival(username);
+
+    const hasStored = typeof window !== 'undefined' && localStorage.getItem('ai4good_aura_state_v1') !== null;
+    const latestState = hasStored ? loadAuraState() : auraState;
+    const updated = addAuraPoints(latestState, 25);
+    onUpdateAura?.(updated);
+
     setTimeout(() => setChallengedRival(null), 3000);
   };
 
@@ -162,7 +285,7 @@ export function RivalLeaderboardModal({
                 Season Closes In
               </span>
               <span className="font-mono font-black text-white text-sm">
-                2d 14h 32m
+                {countdownLabel}
               </span>
             </div>
           </div>
@@ -292,10 +415,15 @@ export function RivalLeaderboardModal({
                   {!isUser && (
                     <button
                       type="button"
-                      onClick={() => handleChallenge(competitor.username)}
-                      className="hidden sm:flex px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-purple-600 text-white font-bold text-[11px] transition-colors border border-slate-700 cursor-pointer"
+                      disabled={Boolean(dueledIds[competitor.id])}
+                      onClick={() => handleChallenge(competitor.id, competitor.username)}
+                      className={`hidden sm:flex px-3 py-1.5 rounded-xl font-bold text-[11px] transition-colors border ${
+                        dueledIds[competitor.id]
+                          ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40 cursor-default'
+                          : 'bg-slate-800 hover:bg-purple-600 text-white border-slate-700 cursor-pointer'
+                      }`}
                     >
-                      <span>⚔️ Duel</span>
+                      <span>{dueledIds[competitor.id] ? '✓ Dueled' : '⚔️ Duel'}</span>
                     </button>
                   )}
                 </div>

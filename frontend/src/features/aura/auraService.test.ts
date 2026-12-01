@@ -57,11 +57,19 @@ describe('auraService - Learning & Gamification Aura Engine', () => {
       expect(tier5000.nextTierPoints).toBe(10000);
     });
 
-    it('returns Level 5 Infinite Aura Gigachad for >= 10000 points', () => {
+    it('returns Level 5 Infinite Aura Gigachad for >= 10000 points and scales Prestige levels above 10000', () => {
       const tier10000 = computeTier(10000);
       expect(tier10000.level).toBe(5);
       expect(tier10000.tier).toBe('Infinite Aura Gigachad 👑');
       expect(tier10000.nextTierPoints).toBe(25000);
+
+      const tier25000 = computeTier(25000);
+      expect(tier25000.level).toBe(6);
+      expect(tier25000.nextTierPoints).toBe(40000);
+
+      const tier40000 = computeTier(40000);
+      expect(tier40000.level).toBe(7);
+      expect(tier40000.nextTierPoints).toBe(55000);
     });
   });
 

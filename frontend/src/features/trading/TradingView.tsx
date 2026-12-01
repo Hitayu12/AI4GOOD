@@ -31,6 +31,7 @@ import {
 import { TradeConfirmationModal, ExecutedTradeReceipt } from './TradeConfirmationModal';
 import { TabOverviewModal } from '../../components/common/TabOverviewModal';
 import { questTracker } from '../gamification/questTrackerService';
+import { soundFx } from '../gamification/soundFxService';
 import { isRecord, readPractice, writePractice } from '../practiceStorage';
 
 export interface TradingViewProps {
@@ -68,6 +69,11 @@ type QuoteAccount = Pick<TradeReplay, 'cashCents' | 'positions' | 'orders' | 'tr
 function isQuoteAccount(value: unknown): value is QuoteAccount {
   return isRecord(value) && typeof value.cashCents === 'number' && Array.isArray(value.positions)
     && Array.isArray(value.orders) && Array.isArray(value.transactions);
+}
+
+function calcMaxBuyableShares(cashCents: number, price: number): number {
+  const priceCents = Math.round(price * 100);
+  return priceCents > 0 ? Math.floor(cashCents / priceCents) : 0;
 }
 
 export const SUPPORTED_SYMBOLS = [
@@ -149,9 +155,9 @@ export function TradingView({
   // Simulation Cursor State
   const [simulation, setSimulation] = useState<Simulation>(() => ({ ...(replay?.simulation ?? initialSimulation) }));
 
-  const [startingCashCents] = useState(() => {
+  const [startingCashCents, setStartingCashCents] = useState(() => {
     if (replay) return replay.startingCashCents;
-    if (initialCash === initialSimulation.initial_cash && initialCash > 1_000_000) {
+    if (initialCash === initialSimulation.initial_cash && initialCash >= 100_000) {
       return initialCash;
     }
     return dollarsToCents(initialCash);
@@ -165,6 +171,7 @@ export function TradingView({
   const [replayTransactions, setReplayTransactions] = useState<Transaction[]>(() =>
     (replay?.transactions ?? initialTransactions).map((t) => ({ ...t }))
   );
+  const lastEmittedReplayRef = useRef<string | null>(null);
   const quoteKey = storageScope && `quote-trades:${storageScope}`;
   const [savedQuotes] = useState(() => quoteKey ? readPractice(quoteKey, isQuoteAccount) : undefined);
   const [quoteCash, setQuoteCash] = useState(savedQuotes?.cashCents ?? startingCashCents);
@@ -179,15 +186,53 @@ export function TradingView({
   const [transactions, setTransactions] = isReplay ? [replayTransactions, setReplayTransactions] as const : [quoteTransactions, setQuoteTransactions] as const;
 
   useEffect(() => {
-    onReplayChange?.({
+    const snapshot: TradeReplay = {
       simulation,
       startingCashCents,
       cashCents: replayCash,
       positions: replayPositions,
       orders: replayOrders,
       transactions: replayTransactions,
-    });
+    };
+    lastEmittedReplayRef.current = JSON.stringify(snapshot);
+    onReplayChange?.(snapshot);
   }, [simulation, startingCashCents, replayCash, replayPositions, replayOrders, replayTransactions, onReplayChange]);
+
+  useEffect(() => {
+    if (!replay) return;
+    const serialized = JSON.stringify(replay);
+    if (serialized === lastEmittedReplayRef.current) return;
+    lastEmittedReplayRef.current = serialized;
+    setSimulation({ ...replay.simulation });
+    setStartingCashCents(replay.startingCashCents);
+    setReplayCash(replay.cashCents);
+    setReplayPositions(replay.positions.map((p) => ({ ...p })));
+    setReplayOrders(replay.orders.map((o) => ({ ...o })));
+    setReplayTransactions(replay.transactions.map((t) => ({ ...t })));
+    const nextPending = replay.orders.find((o) => o.status === 'pending');
+    if (nextPending) {
+      setSelectedSymbol(nextPending.symbol);
+      setOrderSide(nextPending.side);
+      setQuantityInput(String(nextPending.quantity));
+    }
+    setRejectionNotice(null);
+    setSuccessNotice(null);
+    setValidationError(null);
+  }, [replay]);
+
+  useEffect(() => {
+    tradingService.setSimulation(simulation);
+  }, [tradingService, simulation]);
+
+  useEffect(() => {
+    tradingService.setOrders(simulation.id, replayOrders);
+    tradingService.setTransactions(simulation.id, replayTransactions);
+    tradingService.setPortfolio(simulation.id, {
+      cashCents: replayCash,
+      positions: replayPositions,
+      as_of_session: simulation.current_session,
+    });
+  }, [tradingService, simulation.id, simulation.current_session, replayCash, replayPositions, replayOrders, replayTransactions]);
 
   useEffect(() => {
     if (quoteKey) writePractice(quoteKey, { cashCents: quoteCash, positions: quotePositions, orders: quoteOrders, transactions: quoteTransactions });
@@ -459,6 +504,7 @@ export function TradingView({
           setTransactions((prev) => [transaction, ...prev]);
           const fillPriceNum = parseFloat(updatedOrder.execution_price || '0');
           const grossNum = parseFloat(transaction.gross_amount);
+          soundFx.playCoinPing();
           setSuccessNotice(
             `Filled ${updatedOrder.side.toUpperCase()} ${updatedOrder.quantity} ${
               updatedOrder.symbol
@@ -515,18 +561,11 @@ export function TradingView({
   const handleExtendSimulation = async (additionalDays: number = 30) => {
     setRejectionNotice(null);
     try {
-      if (service) {
-        const updated = await service.extendSimulation(simulation.id, additionalDays);
-        setSimulation(updated);
-      } else {
-        const dates = generateTradingDays(simulation.end_session, additionalDays);
-        const newEnd = dates[dates.length - 1] ?? simulation.end_session;
-        setSimulation((prev) => ({
-          ...prev,
-          end_session: newEnd,
-          status: 'active',
-        }));
-      }
+      tradingService.setSimulation(simulation);
+      const updated = service
+        ? await service.extendSimulation(simulation.id, additionalDays)
+        : tradingService.extendSimulationSync(simulation.id, additionalDays);
+      setSimulation(updated);
       setSuccessNotice(
         `Added ${additionalDays} practice sessions. Prices beyond the historical sample are generated.`
       );
@@ -538,32 +577,47 @@ export function TradingView({
   // Reset Simulation to Day 1
   const handleResetSimulation = async () => {
     setRejectionNotice(null);
-    setReplayCash(startingCashCents);
-    setReplayPositions([]);
-    setReplayOrders([]);
-    setReplayTransactions([]);
     try {
-      if (service) {
-        const resetSim = await service.resetSimulation(simulation.id);
-        setSimulation(resetSim);
-      } else {
-        setSimulation((prev) => ({
-          ...prev,
-          current_session: prev.start_session,
-          current_time: `${prev.start_session}T21:00:00Z`,
-          version: 1,
-          status: 'active',
-        }));
-      }
+      tradingService.setSimulation(simulation);
+      const resetSim = service
+        ? await service.resetSimulation(simulation.id)
+        : tradingService.resetSimulationSync(simulation.id);
+      tradingService.setOrders(simulation.id, []);
+      tradingService.setTransactions(simulation.id, []);
+      tradingService.setPortfolio(simulation.id, {
+        cashCents: startingCashCents,
+        positions: [],
+        as_of_session: resetSim.start_session,
+        realized_pnl: '0.00',
+      });
+      setReplayCash(startingCashCents);
+      setReplayPositions([]);
+      setReplayOrders([]);
+      setReplayTransactions([]);
+      setSimulation(resetSim);
       setSuccessNotice('🔁 Simulation reset to Day 1. Fresh session ready for trading!');
     } catch {
-      setSimulation((prev) => ({
-        ...prev,
-        current_session: prev.start_session,
-        current_time: `${prev.start_session}T21:00:00Z`,
+      const fallbackSim: Simulation = {
+        ...simulation,
+        current_session: simulation.start_session,
+        current_time: `${simulation.start_session}T21:00:00Z`,
         version: 1,
         status: 'active',
-      }));
+      };
+      tradingService.setSimulation(fallbackSim);
+      tradingService.setOrders(simulation.id, []);
+      tradingService.setTransactions(simulation.id, []);
+      tradingService.setPortfolio(simulation.id, {
+        cashCents: startingCashCents,
+        positions: [],
+        as_of_session: fallbackSim.start_session,
+        realized_pnl: '0.00',
+      });
+      setReplayCash(startingCashCents);
+      setReplayPositions([]);
+      setReplayOrders([]);
+      setReplayTransactions([]);
+      setSimulation(fallbackSim);
       setSuccessNotice('🔁 Simulation reset to Day 1. Fresh session ready for trading!');
     }
   };
@@ -687,6 +741,7 @@ export function TradingView({
       setOrders((prev) => [liveOrder, ...prev]);
       setTransactions((prev) => [liveTxn, ...prev]);
       setIdempotencyKey(generateIdempotencyKey());
+      soundFx.playCoinPing();
       setSuccessNotice(
         `Practice fill: ${orderSide.toUpperCase()} ${parsedQuantity} ${selectedSymbol} at $${fillPriceStr} (total ${formatUSD(parsedQuantity * fillPrice)}), using ${activeLiveQuote?.source === 'yahoo-live' ? 'the Yahoo Finance quote' : 'an example price'}.`
       );
@@ -741,7 +796,9 @@ export function TradingView({
       simulation.current_time
     );
 
-    setOrders((prev) => [newOrder, ...prev]);
+    const nextOrders = [newOrder, ...orders];
+    tradingService.setOrders(simulation.id, nextOrders);
+    setOrders(nextOrders);
     setIdempotencyKey(generateIdempotencyKey());
     onOrderPlaced?.(newOrder);
 
@@ -750,7 +807,7 @@ export function TradingView({
     } else {
       if (effectiveEndSession !== simulation.end_session) setSimulation({ ...simulation, end_session: effectiveEndSession, status: 'active' });
       setSuccessNotice(
-        `Queued ${newOrder.side.toUpperCase()} ${newOrder.quantity} ${newOrder.symbol}. Use Advance Session & Execute Order to fill at the next opening price.`
+        `Queued ${newOrder.side.toUpperCase()} ${newOrder.quantity} ${newOrder.symbol}. Use Next Day & Fill Order to fill at the next opening price.`
       );
     }
   };
@@ -868,7 +925,7 @@ export function TradingView({
           ) : (
             <div className="flex items-center gap-2 text-slate-400">
               <span className="text-cyan-300 bg-cyan-500/20 border border-cyan-400/30 px-2.5 py-1 rounded-lg text-[11px] font-semibold">
-                Zero-Lookahead Backtest Mode
+                Historical Replay Mode
               </span>
               <span className="hidden sm:inline text-[11px] text-slate-400">
                 S&amp;P 500 Daily Session Playback
@@ -1036,7 +1093,7 @@ export function TradingView({
                 </svg>
                 {simulation.status === 'completed'
                   ? 'Advance into generated practice'
-                  : 'Advance Session & Execute Order'}
+                  : 'Next Day & Fill Order'}
               </Button>
               <button
                 type="button"
@@ -1481,7 +1538,7 @@ export function TradingView({
                 <button
                   type="button"
                   onClick={() => {
-                    const maxAfford = activePrice > 0 ? Math.floor((cashCents / 100) / activePrice) : 0;
+                    const maxAfford = calcMaxBuyableShares(cashCents, activePrice);
                     if (maxAfford > 0) {
                       handleQuantityChange(String(Math.min(maxAfford, 1000000)));
                     }
@@ -1602,9 +1659,7 @@ export function TradingView({
                 <div className="flex justify-between pb-2 border-b border-slate-100">
                   <span className="text-slate-500">Max Buyable Shares:</span>
                   <span className="font-mono text-slate-800">
-                    {activePrice > 0
-                      ? Math.floor((cashCents / 100) / activePrice).toLocaleString()
-                      : '0'}
+                    {calcMaxBuyableShares(cashCents, activePrice).toLocaleString()}
                   </span>
                 </div>
                 <div className="p-2.5 rounded bg-emerald-50/90 border border-emerald-200 text-xs text-emerald-950 leading-normal">
@@ -1634,9 +1689,7 @@ export function TradingView({
                 <div className="flex justify-between pb-2 border-b border-slate-100">
                   <span className="text-slate-500">Max Buyable Shares:</span>
                   <span className="font-mono text-slate-800">
-                    {latestCloseNum > 0
-                      ? Math.floor((cashCents / 100) / latestCloseNum).toLocaleString()
-                      : '0'}
+                    {calcMaxBuyableShares(cashCents, latestCloseNum).toLocaleString()}
                   </span>
                 </div>
                 <div className="p-2.5 rounded bg-amber-50/70 border border-amber-200 text-xs text-amber-900 leading-normal">

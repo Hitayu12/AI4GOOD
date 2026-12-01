@@ -1,6 +1,33 @@
 import { useState } from 'react';
 import { MARKET_STRATEGIES, TopicStrategy } from './marketStrategies';
 
+const JARGON_TERMS = [
+  {
+    term: 'SIPC',
+    plainLabel: 'US Broker-Failure Shield',
+    tooltip:
+      'Securities Investor Protection Corporation: protects up to $500,000 ($250,000 cash) if a US brokerage firm goes bust—does not insure against market drops.',
+  },
+  {
+    term: 'UCITS',
+    plainLabel: 'EU Investor-Safe ETF Rules',
+    tooltip:
+      'Undertakings for Collective Investment in Transferable Securities: strict European fund rules requiring diversification and segregated custody.',
+  },
+  {
+    term: 'EU DGS',
+    plainLabel: 'EU Bank Cash Insurance',
+    tooltip:
+      'EU Deposit Guarantee Scheme: protects cash deposits up to €100,000 per depositor, per bank across EU countries (like FDIC in the US).',
+  },
+  {
+    term: 'XEON',
+    plainLabel: 'Euro Overnight Cash ETF',
+    tooltip:
+      'An accumulating European Money Market ETF ticker (Xtrackers EUR Overnight Rate) that tracks the European Central Bank short-term rate (€STR).',
+  },
+] as const;
+
 interface MarketStrategiesLabProps {
   currentTopicId?: string;
   onNavigateTopic?: (topicId: string) => void;
@@ -16,10 +43,11 @@ export function MarketStrategiesLab({
 
   // Region View: 'US' | 'EU' | 'COMPARE'
   const [activeRegion, setActiveRegion] = useState<'US' | 'EU' | 'COMPARE'>('COMPARE');
+  const [selectedGlossaryTerm, setSelectedGlossaryTerm] = useState<string | null>(null);
 
   // Interactive Strategy Builder Simulator State
   const [investorProfile, setInvestorProfile] = useState<'conservative' | 'balanced' | 'growth'>('balanced');
-  const [monthlyContribution, setMonthlyContribution] = useState<number>(500);
+  const [monthlyContribution, setMonthlyContribution] = useState<number>(50);
   const [horizonYears, setHorizonYears] = useState<number>(10);
   const [simRegion, setSimRegion] = useState<'US' | 'EU'>('US');
 
@@ -93,6 +121,39 @@ export function MarketStrategiesLab({
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
               Discover how traditional investors optimize cash, equities, and index ETFs under US regulations (FDIC, SEC, SIPC) versus European directives (EU DGS, UCITS Accumulating funds, cross-border banking).
             </p>
+            <div className="pt-2 flex flex-wrap items-center gap-1.5" aria-label="Plain-English Acronym Guide">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                Quick Decoder:
+              </span>
+              {JARGON_TERMS.map((item) => {
+                const isActive = selectedGlossaryTerm === item.term;
+                return (
+                  <button
+                    key={item.term}
+                    type="button"
+                    title={item.tooltip}
+                    aria-expanded={isActive}
+                    onClick={() => setSelectedGlossaryTerm((prev) => (prev === item.term ? null : item.term))}
+                    className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-indigo-500/40 border-indigo-300 text-white'
+                        : 'bg-slate-800/80 border-slate-700 text-slate-200 hover:border-indigo-400'
+                    }`}
+                  >
+                    <abbr title={item.tooltip} className="no-underline font-bold">
+                      {item.term}
+                    </abbr>
+                    <span className="text-slate-300 font-normal"> · {item.plainLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {selectedGlossaryTerm && (
+              <p className="text-xs text-indigo-100 bg-slate-800/90 border border-indigo-400/40 rounded-lg px-3 py-2 mt-1.5 max-w-2xl">
+                <strong>{selectedGlossaryTerm}:</strong>{' '}
+                {JARGON_TERMS.find((t) => t.term === selectedGlossaryTerm)?.tooltip}
+              </p>
+            )}
           </div>
 
           {/* Region Switcher Pills */}
@@ -310,22 +371,26 @@ export function MarketStrategiesLab({
             <div className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1">
               <span>Monthly Deposit:</span>
               <span className="text-blue-700 text-sm font-black font-mono">
-                ${monthlyContribution.toLocaleString()} / mo
+                ${monthlyContribution.toLocaleString()} / mo{' '}
+                <span className="text-[11px] font-semibold text-slate-500">
+                  (~${Math.max(1, Math.round(monthlyContribution / 4))}/wk)
+                </span>
               </span>
             </div>
             <input
               type="range"
-              min="50"
-              max="3000"
-              step="50"
+              aria-label="Monthly Deposit"
+              min="5"
+              max="500"
+              step="5"
               value={monthlyContribution}
               onChange={(e) => setMonthlyContribution(Number(e.target.value))}
               className="w-full accent-blue-600"
             />
             <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
-              <span>$50</span>
-              <span>$1,000</span>
-              <span>$3,000</span>
+              <span>$5</span>
+              <span>$250</span>
+              <span>$500</span>
             </div>
           </div>
 

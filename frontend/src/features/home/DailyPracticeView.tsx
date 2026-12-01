@@ -3,6 +3,8 @@ import { Options } from './MissionPlayer';
 import { PracticeWeek, Tuck } from './Tuck';
 import { DAILY_AURA, dailyAwardKey, dailyLesson } from './dailyPractice';
 import { learnerStorageKey } from '../practiceStorage';
+import { soundFx } from '../gamification/soundFxService';
+import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 
 type Props = {
   day: number;
@@ -47,11 +49,18 @@ export function DailyPracticeView({ day, storageScope, awards, onComplete, onExi
     event.preventDefault();
     if (!ready || result) return;
     const correct = 'options' in exercise ? selected === exercise.answer : Number(amount) === exercise.amount;
+    if (correct) {
+      soundFx.playSuccessChord();
+    } else {
+      soundFx.playFailureBuzzer();
+    }
     setResult(correct ? 'right' : 'retry');
   }
 
   function next() {
     if (step === lesson.questions.length - 1) {
+      soundFx.playLevelUpChime();
+      triggerConfetti({ particleCount: 80 });
       onComplete(day);
       return;
     }
@@ -73,7 +82,10 @@ export function DailyPracticeView({ day, storageScope, awards, onComplete, onExi
       {!done && <progress className="fw-daily-meter" aria-label="Daily practice progress" value={step + (result === 'right' ? 1 : 0)} max={lesson.questions.length} />}
       <div className="fw-panel fw-player-card">
         <div className="fw-daily-guide">
-          <Tuck className="fw-tuck-guide" />
+          <Tuck
+            className="fw-tuck-guide"
+            mood={done || result === 'right' ? 'celebrate' : result === 'retry' ? 'encourage' : hintOpen ? 'hint' : 'observe'}
+          />
           <div>
             <p className="fw-kicker">Tuck · {lesson.topic}</p>
             <h1 id="daily-heading" ref={heading} tabIndex={-1}>{done ? 'Practice complete.' : lesson.title}</h1>

@@ -45,16 +45,18 @@ export function LeaderboardView({ profile, points, initialScope = 'all', onProfi
         {!standings.length ? (
           <div className="fw-feedback">Choose a school in Profile to open this board.</div>
         ) : (
-          <table className="fw-board-table">
-            <thead><tr><th scope="col">Rank</th><th scope="col">{scope === 'schools' ? 'School' : 'Learner'}</th><th scope="col">Aura</th></tr></thead>
-            <tbody>{standings.map(({ id, rank, name, points: score, current: highlighted }) => (
-              <tr key={id} data-current={highlighted || undefined}>
-                <td>#{rank}</td>
-                <th scope="row">{name || 'Your school'}{highlighted && <span className="fw-you-tag">{scope === 'schools' ? 'Your school' : 'You'}</span>}</th>
-                <td>{score.toLocaleString()}</td>
-              </tr>
-            ))}</tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="fw-board-table">
+              <thead><tr><th scope="col">Rank</th><th scope="col">{scope === 'schools' ? 'School' : 'Learner'}</th><th scope="col">Aura</th></tr></thead>
+              <tbody>{standings.map(({ id, rank, name, points: score, current: highlighted }) => (
+                <tr key={id} data-current={highlighted || undefined}>
+                  <td>#{rank}</td>
+                  <th scope="row">{name || 'Your school'}{highlighted && <span className="fw-you-tag">{scope === 'schools' ? 'Your school' : 'You'}</span>}</th>
+                  <td>{score.toLocaleString()}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

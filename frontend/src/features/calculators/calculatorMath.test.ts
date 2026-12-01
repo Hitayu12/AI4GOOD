@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   calculateGrowth,
+  calculateGoalTimeline,
   validateCalculatorInputs,
   roundToCents,
   BOUNDS,
@@ -207,6 +208,67 @@ describe('calculatorMath Engine', () => {
       expect(roundToCents(10.005)).toBe(10.01);
       expect(roundToCents(10.004)).toBe(10.0);
       expect(roundToCents(-10.005)).toBe(-10.01);
+    });
+  });
+
+  describe('Goal Timeline Solver (including negative returns)', () => {
+    it('projects faster timeline for positive return vs 0% cash', () => {
+      const timeline = calculateGoalTimeline(1000, 100, 12, 2200);
+      expect(timeline.isAchievable).toBe(true);
+      expect(timeline.alreadyAchieved).toBe(false);
+      // 0% cash takes 12 months; 12% reaches $2,200 faster
+      expect(timeline.monthsNeeded).toBeLessThan(12);
+      expect(timeline.monthsSavedVsCash).toBeGreaterThan(0);
+    });
+
+    it('projects accurate slower timeline for achievable goal at -10% return', () => {
+      // $1,000 start, $200/mo, -10% annual rate, target $2,000
+      // 0% cash would take 5 months; -10% takes 6 months
+      const timeline = calculateGoalTimeline(1000, 200, -10, 2000);
+      expect(timeline.isAchievable).toBe(true);
+      expect(timeline.alreadyAchieved).toBe(false);
+      expect(timeline.monthsNeeded).toBe(6);
+      expect(timeline.yearsNeeded).toBe('0.5');
+      expect(timeline.monthsSavedVsCash).toBe(-1);
+
+      const atPrevMonth = calculateGrowth({
+        startingAmount: 1000,
+        monthlyContribution: 200,
+        annualRatePercent: -10,
+        horizonMonths: timeline.monthsNeeded - 1,
+        mode: 'investment',
+      });
+      const atTargetMonth = calculateGrowth({
+        startingAmount: 1000,
+        monthlyContribution: 200,
+        annualRatePercent: -10,
+        horizonMonths: timeline.monthsNeeded,
+        mode: 'investment',
+      });
+      expect(atPrevMonth.finalBalance).toBeLessThan(2000);
+      expect(atTargetMonth.finalBalance).toBeGreaterThanOrEqual(2000);
+    });
+
+    it('returns unreachable when negative-return shrinkage equals or exceeds deposits', () => {
+      // At -10%, $1,000 loses ~$8.74/mo; $5/mo deposit cannot overcome shrinkage
+      const timeline = calculateGoalTimeline(1000, 5, -10, 2000);
+      expect(timeline.isAchievable).toBe(false);
+      expect(timeline.monthsNeeded).toBe(Infinity);
+      expect(timeline.yearsNeeded).toBe('∞');
+      expect(timeline.unreachableReason).toMatch(/shrinks|losses/i);
+
+      const zeroContrib = calculateGoalTimeline(1000, 0, -10, 2000);
+      expect(zeroContrib.isAchievable).toBe(false);
+      expect(zeroContrib.monthsNeeded).toBe(Infinity);
+    });
+
+    it('returns unreachable when target exceeds negative-return steady-state ceiling', () => {
+      // At -10% (i ≈ -0.0087416) and $50/mo, steady-state cap is ~$5,719.77 (< $10,000)
+      const timeline = calculateGoalTimeline(1000, 50, -10, 10000);
+      expect(timeline.isAchievable).toBe(false);
+      expect(timeline.monthsNeeded).toBe(Infinity);
+      expect(timeline.yearsNeeded).toBe('∞');
+      expect(timeline.unreachableReason).toMatch(/cap/i);
     });
   });
 });

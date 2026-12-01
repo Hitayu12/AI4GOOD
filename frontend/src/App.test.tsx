@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { ApiClient } from './api/client';
+import { ApiError } from './api/types';
+import * as auraModule from './features/aura';
 import { DAILY_AURA, dailyLesson, localPracticeDay } from './features/home/dailyPractice';
 
 describe('FutureWorth learning journey', () => {
@@ -133,7 +136,7 @@ describe('FutureWorth learning journey', () => {
     fireEvent.click(tools.getByRole('button', { name: 'Lessons' }));
     expect(await screen.findByText('Financial Education & Learning')).toBeInTheDocument();
     fireEvent.click(tools.getByRole('button', { name: 'Market replay' }));
-    expect(await screen.findByText('Curriculum Time Cursor', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByTestId('time-cursor-banner', undefined, { timeout: 4000 })).toBeInTheDocument();
     fireEvent.click(tools.getByRole('button', { name: 'Trade Lab' }));
     expect(await screen.findByTestId('trading-view')).toBeInTheDocument();
     fireEvent.click(tools.getByRole('button', { name: 'Portfolio' }));
@@ -248,5 +251,55 @@ describe('FutureWorth learning journey', () => {
 
     // Session should be cleared
     expect(localStorage.getItem('futureworth_auth_session_v1')).toBeNull();
+  });
+
+  it('syncs loadAuraState on window focus and visibilitychange for midnight quest rollover', () => {
+    const spy = vi.spyOn(auraModule, 'loadAuraState');
+    render(<App />);
+    const callsBefore = spy.mock.calls.length;
+
+    fireEvent.focus(window);
+    expect(spy.mock.calls.length).toBeGreaterThan(callsBefore);
+
+    const callsAfterFocus = spy.mock.calls.length;
+    fireEvent(document, new Event('visibilitychange'));
+    expect(spy.mock.calls.length).toBeGreaterThan(callsAfterFocus);
+  });
+
+  it('clears expired session when profile sync returns 401 ApiError', async () => {
+    const session = {
+      user: { id: 'usr_401', email: 'expired@example.com' },
+      token: 'tok_401',
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    };
+    localStorage.setItem('futureworth_auth_session_v1', JSON.stringify(session));
+    vi.spyOn(ApiClient.prototype, 'setSchoolAffiliation').mockRejectedValueOnce(new ApiError(401, 'unauthorized', 'Unauthorized'));
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /open profile/i }));
+    await screen.findByRole('heading', { name: 'Profile' });
+
+    fireEvent.change(screen.getByLabelText('School or university'), { target: { value: 'rutgers' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+
+    await screen.findByText('Your session expired. Please sign in again.');
+    expect(localStorage.getItem('futureworth_auth_session_v1')).toBeNull();
+  });
+
+  it('navigates from Connection & settings to Home and Missions', async () => {
+    render(<App />);
+    const modal = await screen.findByRole('dialog', { name: 'Sign in to FutureWorth' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(modal).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connection & settings' }));
+    expect(screen.getByRole('heading', { name: 'Connection & settings' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Home' }));
+    expect(window.location.pathname).toBe('/');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connection & settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Missions' }));
+    expect(window.location.pathname).toBe('/missions');
   });
 });

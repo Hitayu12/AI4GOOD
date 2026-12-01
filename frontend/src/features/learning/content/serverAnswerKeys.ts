@@ -44,7 +44,7 @@ export const SERVER_ANSWER_KEYS: Record<string, QuizScoringData> = {
       q1: 'Online banks and digital subsidiaries operate without the immense overhead of physical retail branches, expansive real estate, and localized branch staff. These structural efficiencies are passed to depositors in the form of significantly higher APYs.',
       q2: 'Unlike fixed CDs, HYSA interest rates are variable and fluctuate dynamically. When the Federal Reserve adjusts the federal funds benchmark rate, banks raise or lower their deposit yields in response to prevailing monetary policy.',
       q3: 'An emergency fund demands two non-negotiable qualities: instant liquidity (fast withdrawal without early termination penalties) and capital safety (FDIC/NCUA insurance protecting principal up to $250,000). HYSAs provide both alongside competitive compound interest.',
-      q4: 'Real return is calculated as nominal return minus inflation (4.25% - 6.00% = -1.75%). Even though nominal dollar balances grow, purchasing power diminishes because the prices of consumer goods and services are climbing faster than the interest earned.',
+      q4: 'Using the quick Fisher approximation (nominal return minus inflation), real return is about 4.25% - 6.00% = -1.75% (the exact inflation-adjusted formula (1.0425 / 1.06) - 1 gives -1.65%). Even though nominal dollar balances grow, purchasing power diminishes because consumer prices are climbing faster than the interest earned.',
     },
   },
 

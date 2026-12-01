@@ -116,7 +116,22 @@ export function ProfileView({ profile, aura, progress, email, onSave, onAccount,
               <div><dt>Badges earned</dt><dd>{badges.length} / {aura.badges.length}</dd></div>
             </dl>
             <p className="fw-meta">Earn {MISSION_POINTS} Aura for a new story, {REVIEW_POINTS} for its first correct spaced review, {DAILY_AURA} for daily practice, and {WEEKLY_POINTS} for the weekly case.</p>
-            {badges.length > 0 && <ul className="fw-badge-list">{badges.map(({ id, icon, title }) => <li key={id}><span aria-hidden="true">{icon} </span>{title}</li>)}</ul>}
+            <ul className="fw-badge-list">
+              {aura.badges.map(({ id, icon, title, unlocked, criteria }) => (
+                <li
+                  key={id}
+                  data-locked={!unlocked || undefined}
+                  className={unlocked ? undefined : 'opacity-60'}
+                  title={unlocked ? 'Unlocked' : criteria}
+                >
+                  <span aria-hidden="true">{icon} </span>
+                  <span>
+                    {title}
+                    {!unlocked && <small className="block text-xs opacity-80">{criteria}</small>}
+                  </span>
+                </li>
+              ))}
+            </ul>
             <div className="fw-player-actions"><button type="button" className="fw-quiet" onClick={onActivity}>See badges and quests</button></div>
           </section>
           <section className="fw-panel fw-profile-panel">

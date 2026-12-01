@@ -6,6 +6,15 @@ import { Quiz } from '../../api/types';
 import { QuizScoringData } from './content/serverAnswerKeys';
 import { soundFx } from '../gamification/soundFxService';
 
+function answerQuizQuestions(optionPatterns: (RegExp | string)[]) {
+  optionPatterns.forEach((pattern, index) => {
+    fireEvent.click(screen.getByLabelText(pattern));
+    if (index < optionPatterns.length - 1) {
+      fireEvent.click(screen.getByRole('button', { name: /Next Question →/i }));
+    }
+  });
+}
+
 describe('LearningView Component', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -63,41 +72,51 @@ describe('LearningView Component', () => {
     expect(screen.getByText(/An Exchange-Traded Fund \(ETF\) is a pooled investment vehicle/i)).toBeInTheDocument();
   });
 
-  it('validates that every question is answered before submitting and prevents submission', () => {
+  it('validates that every question is answered before submitting and jumps to skipped questions', () => {
     render(<LearningView />);
 
     fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+
+    // Stepper starts on Question 1 of 4 and hides Submit Quiz until last question
+    expect(screen.getByTestId('quiz-question-counter')).toHaveTextContent('Question 1 of 4');
+    expect(screen.queryByRole('button', { name: /Submit Quiz/i })).not.toBeInTheDocument();
+
+    // Jump straight to Question 4 via progress dot without answering any questions
+    fireEvent.click(screen.getByRole('button', { name: /Go to Question 4/i }));
+    expect(screen.getByTestId('quiz-question-counter')).toHaveTextContent('Question 4 of 4');
 
     const submitBtn = screen.getByRole('button', { name: /Submit Quiz/i });
     fireEvent.click(submitBtn);
 
-    // Should display validation error
+    // Should display validation error and jump back to first unanswered question (Q1)
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(/Please answer all questions before submitting/i);
     expect(alert).toHaveTextContent(/4 unanswered/i);
+    expect(screen.getByTestId('quiz-question-counter')).toHaveTextContent('Question 1 of 4');
 
-    // Answer only question 1
+    // Answer only question 1, jump to Q4, submit again
     const optB = screen.getByLabelText(/A time deposit account that holds a fixed sum/i);
     fireEvent.click(optB);
+    fireEvent.click(screen.getByRole('button', { name: /Go to Question 4/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
-    fireEvent.click(submitBtn);
     expect(screen.getByRole('alert')).toHaveTextContent(/3 unanswered/i);
+    expect(screen.getByTestId('quiz-question-counter')).toHaveTextContent('Question 2 of 4');
   });
 
-  it('submits attempt with correct answers, returning score feedback and explanations', () => {
-    render(<LearningView />);
+  it('submits attempt with correct answers via stepper, returning score feedback, explanations, and practice CTAs', () => {
+    const onNavigateTab = vi.fn();
+    render(<LearningView onNavigateTab={onNavigateTab} />);
 
     fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
-    // Answer all 4 questions correctly for default CDs quiz
-    // Q1: time deposit
-    fireEvent.click(screen.getByLabelText(/A time deposit account that holds a fixed sum/i));
-    // Q2: $250,000
-    fireEvent.click(screen.getByLabelText(/Deposits are insured up to \$250,000 per depositor/i));
-    // Q3: early withdrawal penalty
-    fireEvent.click(screen.getByLabelText(/The depositor is assessed an early withdrawal penalty/i));
-    // Q4: sharp increase in rates
-    fireEvent.click(screen.getByLabelText(/A sharp increase in prevailing market interest rates/i));
+    // Answer all 4 questions correctly for default CDs quiz one by one
+    answerQuizQuestions([
+      /A time deposit account that holds a fixed sum/i,
+      /Deposits are insured up to \$250,000 per depositor/i,
+      /The depositor is assessed an early withdrawal penalty/i,
+      /A sharp increase in prevailing market interest rates/i,
+    ]);
 
     const submitBtn = screen.getByRole('button', { name: /Submit Quiz/i });
     fireEvent.click(submitBtn);
@@ -112,6 +131,12 @@ describe('LearningView Component', () => {
     expect(screen.getByText(/Detailed Explanations/i)).toBeInTheDocument();
     expect(screen.getByText(/A Certificate of Deposit \(CD\) is a promissory time deposit/i)).toBeInTheDocument();
     expect(screen.getByText(/Standard CDs at FDIC-insured depository institutions are backed/i)).toBeInTheDocument();
+
+    // Verify cross-feature practice CTAs trigger navigation callback
+    fireEvent.click(screen.getByRole('button', { name: /Practice in Calculator/i }));
+    expect(onNavigateTab).toHaveBeenCalledWith('calculator');
+    fireEvent.click(screen.getByRole('button', { name: /Try Market Replay/i }));
+    expect(onNavigateTab).toHaveBeenCalledWith('simulation');
 
     // Verify topic progress updated to completed
     expect(screen.getByText(/✓ Completed \(80%\+ Passed\)/i)).toBeInTheDocument();
@@ -198,11 +223,13 @@ describe('LearningView Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
     // Fail attempt: 3 of 5 correct (60.00% < 80.00%)
-    fireEvent.click(screen.getByLabelText('Correct Option 1'));
-    fireEvent.click(screen.getByLabelText('Correct Option 2'));
-    fireEvent.click(screen.getByLabelText('Correct Option 3'));
-    fireEvent.click(screen.getByLabelText('Incorrect Option 4'));
-    fireEvent.click(screen.getByLabelText('Incorrect Option 5'));
+    answerQuizQuestions([
+      'Correct Option 1',
+      'Correct Option 2',
+      'Correct Option 3',
+      'Incorrect Option 4',
+      'Incorrect Option 5',
+    ]);
 
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
@@ -217,14 +244,16 @@ describe('LearningView Component', () => {
     const retryBtn = screen.getByRole('button', { name: /Retry Quiz/i });
     fireEvent.click(retryBtn);
 
-    // Form is reset
-    expect(screen.getByRole('button', { name: /Submit Quiz/i })).toBeInTheDocument();
+    // Form is reset to Question 1
+    expect(screen.getByTestId('quiz-question-counter')).toHaveTextContent('Question 1 of 5');
 
-    fireEvent.click(screen.getByLabelText('Correct Option 1'));
-    fireEvent.click(screen.getByLabelText('Correct Option 2'));
-    fireEvent.click(screen.getByLabelText('Correct Option 3'));
-    fireEvent.click(screen.getByLabelText('Correct Option 4'));
-    fireEvent.click(screen.getByLabelText('Incorrect Option 5'));
+    answerQuizQuestions([
+      'Correct Option 1',
+      'Correct Option 2',
+      'Correct Option 3',
+      'Correct Option 4',
+      'Incorrect Option 5',
+    ]);
 
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
@@ -240,11 +269,13 @@ describe('LearningView Component', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
-    // Select all 4
-    fireEvent.click(screen.getByLabelText(/A time deposit account that holds a fixed sum/i));
-    fireEvent.click(screen.getByLabelText(/Deposits are insured up to \$250,000 per depositor/i));
-    fireEvent.click(screen.getByLabelText(/The depositor is assessed an early withdrawal penalty/i));
-    fireEvent.click(screen.getByLabelText(/A sharp increase in prevailing market interest rates/i));
+    // Select all 4 via stepper
+    answerQuizQuestions([
+      /A time deposit account that holds a fixed sum/i,
+      /Deposits are insured up to \$250,000 per depositor/i,
+      /The depositor is assessed an early withdrawal penalty/i,
+      /A sharp increase in prevailing market interest rates/i,
+    ]);
 
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
     expect(screen.getByTestId('quiz-score-pct')).toHaveTextContent('100.00%');
@@ -253,9 +284,9 @@ describe('LearningView Component', () => {
     const retryBtn = screen.getByRole('button', { name: /Retry Quiz/i });
     fireEvent.click(retryBtn);
 
-    // Submission form is back, score banner is removed
+    // Submission form is back on Question 1, score banner is removed
     expect(screen.queryByTestId('quiz-score-pct')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Submit Quiz/i })).toBeInTheDocument();
+    expect(screen.getByTestId('quiz-question-counter')).toHaveTextContent('Question 1 of 4');
     expect(screen.getByText(/0 of 4 answered/i)).toBeInTheDocument();
   });
 
@@ -372,6 +403,32 @@ describe('LearningView Component', () => {
     expect(screen.getByRole('button', { name: /Step 2: Apply/i })).toBeDisabled();
   });
 
+  it('requires the correct Quick Check answer before advancing on wrong attempts or unlocking Stage 2 Bridge', () => {
+    render(<LearningView initialTopicId="cd-basics" storageScope="wrong-gate-learner" />);
+
+    // Pick wrong answer on Chapter 1 -> clicking Next Chapter blocks advancement and shows prompt
+    fireEvent.click(screen.getByRole('button', { name: /Yes, it changes every week/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+
+    expect(screen.getByRole('heading', { level: 4, name: /The Money Time Capsule/i })).toBeInTheDocument();
+    expect(screen.getByTestId('quick-check-notice')).toHaveTextContent(
+      'Pick the right option (↺ Try other) so it clicks before moving on!'
+    );
+    expect(screen.getByRole('button', { name: /Step 2: Apply/i })).toBeDisabled();
+
+    // understoodMap should NOT have been marked true for the wrong answer
+    const savedConcepts = localStorage.getItem('fw:practice:v1:concepts:wrong-gate-learner:cd-basics');
+    if (savedConcepts) {
+      expect(JSON.parse(savedConcepts).understoodMap['0']).not.toBe(true);
+    }
+
+    // Pick the right answer -> notice clears and Chapter 2 opens on Next Chapter
+    fireEvent.click(screen.getByRole('button', { name: /Nope — your APY stays locked!/i }));
+    expect(screen.queryByTestId('quick-check-notice')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+    expect(screen.getByRole('heading', { level: 4, name: /Lump Sum, Steady Growth/i })).toBeInTheDocument();
+  });
+
   it('transitions to Stage 2 Bridge to Practice with $12.33 CD math after all 4 Quick Checks and awards +50 Aura', () => {
     const storageEventSpy = vi.fn();
     window.addEventListener('storage', storageEventSpy);
@@ -420,7 +477,7 @@ describe('LearningView Component', () => {
 
       expect(screen.queryByTestId('bridge-to-practice')).not.toBeInTheDocument();
       expect(screen.getByRole('heading', { level: 3, name: /Knowledge Check Quiz/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Submit Quiz/i })).toBeInTheDocument();
+      expect(screen.getByTestId('quiz-question-counter')).toHaveTextContent('Question 1 of 4');
     } finally {
       window.removeEventListener('storage', storageEventSpy);
     }
@@ -431,11 +488,13 @@ describe('LearningView Component', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
-    // Pass CDs quiz at 100% -> Base (+150) + Daily Quest (+350) + Weekly Quest (+500) + Zero Lookahead Badge (+1000) = +2,000 Aura
-    fireEvent.click(screen.getByLabelText(/A time deposit account that holds a fixed sum/i));
-    fireEvent.click(screen.getByLabelText(/Deposits are insured up to \$250,000 per depositor/i));
-    fireEvent.click(screen.getByLabelText(/The depositor is assessed an early withdrawal penalty/i));
-    fireEvent.click(screen.getByLabelText(/A sharp increase in prevailing market interest rates/i));
+    // Pass CDs quiz at 100% -> Base (+150) + Daily Quest (+350) + Weekly Quest (+500) + Badge (+1000) = +2,000 Aura
+    answerQuizQuestions([
+      /A time deposit account that holds a fixed sum/i,
+      /Deposits are insured up to \$250,000 per depositor/i,
+      /The depositor is assessed an early withdrawal penalty/i,
+      /A sharp increase in prevailing market interest rates/i,
+    ]);
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
     const breakdown = screen.getByTestId('quiz-aura-breakdown');
@@ -445,7 +504,7 @@ describe('LearningView Component', () => {
     expect(breakdown).toHaveTextContent(/\+350 Aura/i);
     expect(breakdown).toHaveTextContent(/Quest Unlocked \("Weekly Mastery Challenge"\)/i);
     expect(breakdown).toHaveTextContent(/\+500 Aura/i);
-    expect(breakdown).toHaveTextContent(/Badge Unlocked \("Zero Lookahead Oracle"\)/i);
+    expect(breakdown).toHaveTextContent(/Badge Unlocked \("(?:Zero Lookahead Oracle|Market Mastery Oracle)"\)/i);
     expect(breakdown).toHaveTextContent(/\+1,000 Aura/i);
     expect(breakdown).toHaveTextContent(/Balance: 0 → 2,000 Aura/i);
     expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+2,000 Aura');
@@ -453,10 +512,12 @@ describe('LearningView Component', () => {
 
     // Retaking and passing the same quiz reports +0 Aura cleanly
     fireEvent.click(screen.getByRole('button', { name: /Retry Quiz/i }));
-    fireEvent.click(screen.getByLabelText(/A time deposit account that holds a fixed sum/i));
-    fireEvent.click(screen.getByLabelText(/Deposits are insured up to \$250,000 per depositor/i));
-    fireEvent.click(screen.getByLabelText(/The depositor is assessed an early withdrawal penalty/i));
-    fireEvent.click(screen.getByLabelText(/A sharp increase in prevailing market interest rates/i));
+    answerQuizQuestions([
+      /A time deposit account that holds a fixed sum/i,
+      /Deposits are insured up to \$250,000 per depositor/i,
+      /The depositor is assessed an early withdrawal penalty/i,
+      /A sharp increase in prevailing market interest rates/i,
+    ]);
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
     expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+0 Aura');
@@ -479,10 +540,12 @@ describe('LearningView Component', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
-    fireEvent.click(screen.getByLabelText(/predominantly offered by online institutions/i));
-    fireEvent.click(screen.getByLabelText(/The interest rate is variable/i));
-    fireEvent.click(screen.getByLabelText(/combines high liquidity and capital preservation/i));
-    fireEvent.click(screen.getByLabelText(/Purchasing power decreases/i));
+    answerQuizQuestions([
+      /predominantly offered by online institutions/i,
+      /The interest rate is variable/i,
+      /combines high liquidity and capital preservation/i,
+      /Purchasing power decreases/i,
+    ]);
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
     // Expected: Base (+150) + Quest Quiz (350 base + 175 mult) + Weekly (500 base + 250 mult) + Zero Lookahead (+1000) + Infinite Aura Mogul (+2500) = +4,925

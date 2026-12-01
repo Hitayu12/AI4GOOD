@@ -25,6 +25,7 @@ export interface LearningViewProps {
   quizzes?: Record<string, Quiz>;
   serverAnswerKeys?: Record<string, QuizScoringData>;
   onProgressUpdate?: (progress: Record<string, ProgressItem>) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 interface MicroCard {
@@ -565,8 +566,8 @@ const BRIDGE_CHALLENGES: Record<string, BridgeChallenge> = {
       "Fund B (1.0% fee) — higher fee = better management",
     ],
     correctIndex: 0,
-    rightFeedback: "Correct! Over 30 years, that 0.97% fee difference compounds into roughly $10,000+ extra for Maya in the low-fee fund.",
-    wrongFeedback: "Fees compound against you! Over 30 years, the difference between 0.03% and 1.0% can cost $10,000+ in lost returns.",
+    rightFeedback: "Correct! Over 30 years, Fund A grows to ~$37,742 vs. ~$28,717 in Fund B — saving Maya ~$9,025 extra in the low-fee fund!",
+    wrongFeedback: "Fees compound against you! Over 30 years at 7%, 0.03% leaves ~$37,742 vs. ~$28,717 at 1.0% — costing ~$9,025 in lost returns.",
     tuckSays: "Tuck says: Expense ratios seem tiny but compound against you over decades — keep fees tiny! 🏷️💎",
   },
   'options-intro': {
@@ -960,14 +961,16 @@ function StoryChapterDeck({
   const activeCard = cards[activeCardIdx] || cards[0];
   const cardAnswer = quickCheckSelections[activeCard.id];
   const isCardCorrect = cardAnswer === activeCard.quickCheck.correctIndex;
-  const answeredTotal = cards.filter((c) => quickCheckSelections[c.id] !== undefined).length;
+  const answeredTotal = cards.filter(
+    (c) => quickCheckSelections[c.id] === c.quickCheck.correctIndex
+  ).length;
 
   return (
     <div className="space-y-4">
       {/* Chapter Step Meter */}
       <div className="fw-step-meter" role="tablist" aria-label="Story Chapters">
         {cards.map((card, idx) => {
-          const done = quickCheckSelections[card.id] !== undefined;
+          const done = quickCheckSelections[card.id] === card.quickCheck.correctIndex;
           const isCurrent = idx === activeCardIdx;
           return (
             <button
@@ -1242,6 +1245,7 @@ export function LearningView({
   quizzes = QUIZZES,
   serverAnswerKeys = SERVER_ANSWER_KEYS,
   onProgressUpdate,
+  onNavigateTab,
 }: LearningViewProps) {
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(() => {
     if (initialTopicId === null) return null;
@@ -1271,6 +1275,7 @@ export function LearningView({
   const [openHints, setOpenHints] = useState<Record<string, boolean>>({});
 
   // Active quiz state for current topic
+  const [activeQuizIdx, setActiveQuizIdx] = useState<number>(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -1328,7 +1333,9 @@ export function LearningView({
   ));
 
   const storyCards = TOPIC_MICRO_CARDS[normalizedSelectedId] || TOPIC_MICRO_CARDS['cd-basics'];
-  const answeredCardsCount = storyCards.filter((c) => quickCheckSelections[c.id] !== undefined).length;
+  const answeredCardsCount = storyCards.filter(
+    (c) => quickCheckSelections[c.id] === c.quickCheck.correctIndex
+  ).length;
   const storyCompleted = answeredCardsCount === storyCards.length;
   const bridgeChallenge = BRIDGE_CHALLENGES[normalizedSelectedId] || BRIDGE_CHALLENGES['cd-basics'];
   const bridgeCompleted = bridgeSelected === bridgeChallenge.correctIndex;
@@ -1354,6 +1361,7 @@ export function LearningView({
     setBridgeAwarded(false);
     setShowReferenceNotes(false);
     setTuckMood('idle');
+    setActiveQuizIdx(0);
     setSelectedAnswers({});
     setValidationError(null);
     setAttemptResult(null);
@@ -1406,7 +1414,19 @@ export function LearningView({
 
   const handleNextOrFinishStory = () => {
     const activeCard = storyCards[activeCardIdx] || storyCards[0];
-    if (quickCheckSelections[activeCard.id] !== undefined) {
+    const activeSelection = quickCheckSelections[activeCard.id];
+    const isCurrentWrong =
+      activeSelection !== undefined && activeSelection !== activeCard.quickCheck.correctIndex;
+
+    if (isCurrentWrong) {
+      soundFx.playFailureBuzzer();
+      setTuckMood('oops');
+      setQuickCheckNotice('Pick the right option (↺ Try other) so it clicks before moving on!');
+      setTuckSpeechOverride(`Tuck says: ${activeCard.quickCheck.wrongFeedback}`);
+      return;
+    }
+
+    if (activeSelection === activeCard.quickCheck.correctIndex) {
       setConceptProgress((prev) => ({
         ...prev,
         understoodMap: { ...prev.understoodMap, [activeCardIdx]: true },
@@ -1423,21 +1443,27 @@ export function LearningView({
       return;
     }
 
-    const firstUnansweredIdx = storyCards.findIndex(
-      (c) => quickCheckSelections[c.id] === undefined
+    const firstIncompleteIdx = storyCards.findIndex(
+      (c) => quickCheckSelections[c.id] !== c.quickCheck.correctIndex
     );
-    if (firstUnansweredIdx !== -1) {
+    if (firstIncompleteIdx !== -1) {
+      const incompleteCard = storyCards[firstIncompleteIdx];
       const remainingCount = storyCards.filter(
-        (c) => quickCheckSelections[c.id] === undefined
+        (c) => quickCheckSelections[c.id] !== c.quickCheck.correctIndex
       ).length;
+      const wasWrong = quickCheckSelections[incompleteCard.id] !== undefined;
       soundFx.playFailureBuzzer();
-      setActiveCardIdx(firstUnansweredIdx);
+      setActiveCardIdx(firstIncompleteIdx);
       setTuckMood('oops');
       setQuickCheckNotice(
-        `Answer this Quick Check first so we know you've got it! (${remainingCount} remaining)`
+        wasWrong
+          ? 'Pick the right option (↺ Try other) so it clicks before moving on!'
+          : `Answer this Quick Check first so we know you've got it! (${remainingCount} remaining)`
       );
       setTuckSpeechOverride(
-        `Tuck says: Almost there! Answer the Quick Check on Chapter ${firstUnansweredIdx + 1} before finishing! 🐾`
+        wasWrong
+          ? `Tuck says: ${incompleteCard.quickCheck.wrongFeedback}`
+          : `Tuck says: Almost there! Answer the Quick Check on Chapter ${firstIncompleteIdx + 1} before finishing! 🐾`
       );
       return;
     }
@@ -1486,6 +1512,10 @@ export function LearningView({
 
     if (unansweredQuestions.length > 0) {
       soundFx.playFailureBuzzer();
+      const firstUnansweredIdx = activeQuiz.questions.findIndex((q) => !selectedAnswers[q.id]);
+      if (firstUnansweredIdx !== -1) {
+        setActiveQuizIdx(firstUnansweredIdx);
+      }
       setValidationError(
         `Please answer all questions before submitting. (${unansweredQuestions.length} unanswered)`
       );
@@ -1605,6 +1635,7 @@ export function LearningView({
 
   const handleRetryQuiz = () => {
     soundFx.playTactileClick();
+    setActiveQuizIdx(0);
     setSelectedAnswers({});
     setValidationError(null);
     setAttemptResult(null);
@@ -1615,6 +1646,8 @@ export function LearningView({
 
   const answeredCount = Object.keys(selectedAnswers).length;
   const totalQuestions = activeQuiz.questions.length;
+  const safeQuizIdx = Math.min(activeQuizIdx, Math.max(0, totalQuestions - 1));
+  const currentQuizQuestion = activeQuiz.questions[safeQuizIdx];
   const progressPercent = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
 
   return (
@@ -1819,7 +1852,7 @@ export function LearningView({
               </div>
 
               {/* 3-Stage Stepper Tabs */}
-              <nav aria-label="Lesson Progress Steps" className="grid grid-cols-3 gap-2 p-1.5 rounded-xl bg-[#f3effa]">
+              <nav aria-label="Lesson Progress Steps" className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-xl bg-[#f3effa]">
                 <button
                   type="button"
                   aria-current={activeStage === 'story' ? 'step' : undefined}
@@ -2149,6 +2182,45 @@ export function LearningView({
                         })}
                       </div>
 
+                      {attemptResult.passed && (
+                        <div className="rounded-xl border border-[#dfd5f8] bg-[#faf8ff] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-black uppercase tracking-wider text-[#5637ca]">
+                              🚀 Keep Practicing
+                            </p>
+                            <p className="text-xs text-[#4b4563] mt-0.5">
+                              {onNavigateTab
+                                ? 'Put what you just mastered into action with real numbers or historical market scenarios.'
+                                : 'Ready to apply this? Open the Calculator tab to test your own numbers or try Market Replay!'}
+                            </p>
+                          </div>
+                          {onNavigateTab && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundFx.playTactileClick();
+                                  onNavigateTab('calculator');
+                                }}
+                                className={FW_QUIET}
+                              >
+                                🧮 Practice in Calculator
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundFx.playTactileClick();
+                                  onNavigateTab('simulation');
+                                }}
+                                className={FW_QUIET}
+                              >
+                                🎮 Try Market Replay
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       <div className="pt-3 border-t border-[#e8e4f1] flex justify-end">
                         <button
                           type="button"
@@ -2160,8 +2232,45 @@ export function LearningView({
                       </div>
                     </div>
                   ) : (
-                    <form onSubmit={handleSubmitQuiz} className="space-y-5">
-                      {activeQuiz.questions.map((question, qIdx) => {
+                    <form onSubmit={handleSubmitQuiz} className="space-y-4">
+                      {/* Quiz Stepper Header & Progress Dots */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+                        <span
+                          data-testid="quiz-question-counter"
+                          className="text-xs font-black uppercase tracking-wider text-[#5637ca]"
+                        >
+                          Question {safeQuizIdx + 1} of {totalQuestions}
+                        </span>
+
+                        <div className="flex items-center gap-1.5" role="group" aria-label="Quiz Question Progress">
+                          {activeQuiz.questions.map((q, idx) => {
+                            const isCurrent = idx === safeQuizIdx;
+                            const isAnswered = Boolean(selectedAnswers[q.id]);
+                            return (
+                              <button
+                                key={q.id}
+                                type="button"
+                                aria-label={`Go to Question ${idx + 1}`}
+                                aria-current={isCurrent ? 'step' : undefined}
+                                onClick={() => {
+                                  soundFx.playTactileClick();
+                                  setActiveQuizIdx(idx);
+                                }}
+                                className={`h-3 rounded-full transition-all cursor-pointer ${
+                                  isCurrent
+                                    ? 'w-7 bg-[#5637ca] ring-2 ring-[#dfd5f8]'
+                                    : isAnswered
+                                      ? 'w-3 bg-[#1a7a3f]'
+                                      : 'w-3 bg-[#d8d0ec] hover:bg-[#b5a7df]'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {currentQuizQuestion && (() => {
+                        const question = currentQuizQuestion;
                         const promptId = `prompt-${question.id}`;
                         const hintText =
                           TOPIC_QUIZ_HINTS[activeQuiz.id]?.[question.id] ?? QUIZ_HINTS[question.id];
@@ -2172,14 +2281,14 @@ export function LearningView({
                             key={question.id}
                             role="radiogroup"
                             aria-labelledby={promptId}
-                            className="border border-[#e8e4f1] rounded-2xl p-4 sm:p-5 bg-[#fbfaff] space-y-3"
+                            className="animate-fadeIn border border-[#e8e4f1] rounded-2xl p-4 sm:p-5 bg-[#fbfaff] space-y-3"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <legend
                                 id={promptId}
                                 className="text-sm sm:text-base font-bold text-[#222038]"
                               >
-                                {qIdx + 1}. {question.prompt}
+                                {safeQuizIdx + 1}. {question.prompt}
                               </legend>
 
                               {hintText && (
@@ -2254,20 +2363,45 @@ export function LearningView({
                             </div>
                           </fieldset>
                         );
-                      })}
+                      })()}
 
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#e8e4f1]">
+                        <button
+                          type="button"
+                          disabled={safeQuizIdx === 0}
+                          onClick={() => {
+                            soundFx.playTactileClick();
+                            setActiveQuizIdx((idx) => Math.max(0, idx - 1));
+                          }}
+                          className={FW_QUIET}
+                        >
+                          ← Previous
+                        </button>
+
                         <span className="text-xs text-[#615d76] font-semibold">
                           {answeredCount} of {totalQuestions} answered
                         </span>
 
-                        <button
-                          type="submit"
-                          disabled={isSubmitting}
-                          className={FW_BUTTON}
-                        >
-                          {isSubmitting ? 'Checking...' : 'Submit Quiz'}
-                        </button>
+                        {safeQuizIdx < totalQuestions - 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playTactileClick();
+                              setActiveQuizIdx((idx) => Math.min(totalQuestions - 1, idx + 1));
+                            }}
+                            className={FW_BUTTON}
+                          >
+                            Next Question →
+                          </button>
+                        ) : (
+                          <button
+                            type="submit"
+                            disabled={isSubmitting}
+                            className={FW_BUTTON}
+                          >
+                            {isSubmitting ? 'Checking...' : 'Submit Quiz'}
+                          </button>
+                        )}
                       </div>
                     </form>
                   )}

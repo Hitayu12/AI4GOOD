@@ -7,6 +7,8 @@ import { PracticeWeek, Tuck } from './Tuck';
 import { DAILY_AURA, dailyAwardKey, dailyLesson, localPracticeDay } from './dailyPractice';
 import type { AuraState } from '../aura/auraTypes';
 import { goals, schoolName, type StudentProfile } from '../profile/studentProfile';
+import { soundFx } from '../gamification/soundFxService';
+import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 import './campaign.css';
 
 export type CampaignPage = 'home' | 'missions' | 'review';
@@ -36,7 +38,7 @@ export function HomeView({
   page, progress, checkpoint, profile, aura, storageScope, now, onPlay, onPage, onReview, onOpenTrade,
   onOpenAuraHub, onOpenDailyDrop, onOpenLeaderboard, onOpenProfile, onOpenDailyPractice, onWeeklyCorrect, onVoteAura,
 }: Props) {
-  const [showArena, setShowArena] = useState(false);
+  const [showArena, setShowArena] = useState(true);
   const next = missions.find(({ id }) => !progress[id]);
   const completed = missions.filter(({ id }) => progress[id]).length;
   const due = missions.filter(({ id }) => (progress[id]?.reviewAt ?? Infinity) <= now);
@@ -171,12 +173,22 @@ function ReviewCard({ mission, nextReview, onReview, onBrowse }: {
   function check() {
     if (selected === undefined || !mission) return;
     const correct = selected === mission.review.answer;
+    if (correct) {
+      soundFx.playSuccessChord();
+      triggerConfetti({ particleCount: 60 });
+    } else {
+      soundFx.playFailureBuzzer();
+    }
     setResult({ correct, explanation: mission.review.explanation });
     onReview(mission.id, correct);
   }
 
   return (
     <article className="fw-panel fw-player-card">
+      <div className="fw-daily-guide">
+        <Tuck className="fw-tuck-guide" mood={result ? (result.correct ? 'celebrate' : 'encourage') : 'observe'} />
+        <p className="fw-meta">{result ? (result.correct ? 'Sharp recall!' : 'Let’s lock that in for next time.') : 'Tuck is ready for your quick review.'}</p>
+      </div>
       {result ? <>
         <h2>{result.correct ? 'Nice recall.' : 'Worth another try.'}</h2>
         <p role="status" className="fw-feedback">{result.explanation}</p>

@@ -21,7 +21,7 @@ import {
 interface TutorViewProps {
   apiClient?: ApiClient;
   initialSimulationId?: string;
-  onPractice?: (tab: 'learning' | 'calculator' | 'portfolio') => void;
+  onPractice?: (tab: 'learning' | 'calculator' | 'simulation' | 'trading' | 'portfolio') => void;
   curriculumOnly?: boolean;
 }
 
@@ -138,8 +138,8 @@ export function TutorView({ apiClient = defaultApiClient, initialSimulationId, o
   };
 
   const handleQuickPromptClick = (prompt: string) => {
-    setInputMessage(prompt);
-    textareaRef.current?.focus();
+    if (isSubmitting) return;
+    void handleSend(prompt);
   };
 
   return (
@@ -217,7 +217,7 @@ export function TutorView({ apiClient = defaultApiClient, initialSimulationId, o
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300"
               >
                 <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
-                Deterministic Curriculum Mode (Zero Lookahead)
+                Safe Lesson Mode
               </span>
             ) : (
               <span
@@ -247,7 +247,7 @@ export function TutorView({ apiClient = defaultApiClient, initialSimulationId, o
         }
         {simulationContextActive && !curriculumOnly && (
           <div className="mt-3 bg-emerald-50/70 border border-emerald-200/60 rounded p-2.5 text-xs text-emerald-800">
-            <span className="font-semibold">[ZERO-LOOKAHEAD SAFEGUARD]</span> Because an active simulation session is selected, this conversation runs through our approved deterministic concept engine with <strong>0 model calls</strong>. This guarantees future market prices and curve data are never leaked.
+            <span className="font-semibold">Replay-safe answers:</span> Because an active simulation session is selected, this conversation runs through our approved lesson library with <strong>Instant curriculum reply</strong>. This guarantees future market prices and curve data are never leaked.
           </div>
         )}
 
@@ -333,15 +333,16 @@ export function TutorView({ apiClient = defaultApiClient, initialSimulationId, o
         {/* Quick Prompts Bar */}
         <div className="mt-4 pt-3 border-t border-slate-200">
           <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-2">
-            Suggested Concept Inquiries:
+            Quick Questions:
           </span>
           <div className="flex flex-wrap gap-2">
             {QUICK_PROMPTS.map((qp) => (
               <button
                 key={qp.id}
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => handleQuickPromptClick(qp.prompt)}
-                className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1 rounded-md border border-slate-300 transition-colors"
+                className="text-xs bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 px-3 py-1.5 rounded-full border border-slate-300 transition-colors cursor-pointer"
                 aria-label={`Prompt shortcut: ${qp.label}`}
               >
                 💡 {qp.label}

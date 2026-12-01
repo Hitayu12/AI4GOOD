@@ -297,7 +297,7 @@ const ToastCard: React.FC<ToastCardProps> = ({
             onClick={() => onDismiss(notification.id)}
             aria-label={`Dismiss notification: ${notification.title}`}
             data-testid={`dismiss-${notification.id}`}
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 transition-colors"
+            className="p-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 transition-colors"
           >
             <span className="sr-only">Dismiss</span>
             <svg

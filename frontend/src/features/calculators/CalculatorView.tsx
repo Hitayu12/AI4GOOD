@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { TabOverviewModal } from '../../components/common/TabOverviewModal';
 import { questTracker } from '../gamification/questTrackerService';
+import { soundFx } from '../gamification/soundFxService';
 import { isRecord, learnerStorageKey, readPractice, writePractice } from '../practiceStorage';
 import { Tuck } from '../home/Tuck';
 import paydayCover from '../home/payday-cover.jpg';
@@ -129,7 +130,7 @@ const LAB_SCENARIOS: LabScenario[] = [
     monthly: 0,
     rate: 12.0,
     months: 12,
-    label: 'Contract Reference Check (12%)',
+    label: 'High-Growth ETF Check (12%)',
   },
   {
     id: 'downturn',
@@ -402,7 +403,7 @@ export function CalculatorView({
   const [adjustInflation, setAdjustInflation] = useState<boolean>(
     preset ? false : (savedInputs?.adjustInflation ?? false)
   );
-  const [showTable, setShowTable] = useState<boolean>(false);
+  const [activeSecondaryTab, setActiveSecondaryTab] = useState<'compare' | 'goal' | 'math'>('compare');
   const [tablePage, setTablePage] = useState<number>(0);
   const [showAllTableRows, setShowAllTableRows] = useState<boolean>(false);
   const [isOverviewOpen, setIsOverviewOpen] = useState<boolean>(false);
@@ -511,6 +512,29 @@ export function CalculatorView({
 
   const totalDeposits = result ? result.startingAmount + result.totalContributions : 0;
   const multiplier = result && totalDeposits > 0 ? result.finalBalance / totalDeposits : null;
+  const isLoss = result ? result.totalGrowth < 0 : false;
+  const cashSharePct = result
+    ? result.finalBalance === 0 && totalDeposits === 0
+      ? 0
+      : isLoss
+        ? totalDeposits > 0
+          ? Math.max(0, Math.min(100, (Math.max(0, result.finalBalance) / totalDeposits) * 100))
+          : 0
+        : result.finalBalance > 0
+          ? Math.max(0, Math.min(100, (totalDeposits / result.finalBalance) * 100))
+          : 100
+    : 0;
+  const growthOrLossSharePct = result
+    ? result.finalBalance === 0 && totalDeposits === 0
+      ? 0
+      : isLoss
+        ? totalDeposits > 0
+          ? Math.max(0, Math.min(100, (Math.abs(result.totalGrowth) / totalDeposits) * 100))
+          : 0
+        : result.finalBalance > 0
+          ? Math.max(0, Math.min(100, (result.totalGrowth / result.finalBalance) * 100))
+          : 0
+    : 0;
 
   const targetGoalNum = parseFloat(targetGoalBalanceStr) || 10000;
   const progressToGoalPct =
@@ -528,7 +552,7 @@ export function CalculatorView({
       ? calculateGoalTimeline(
           startingAmount,
           monthlyContribution,
-          Math.max(0, annualRatePercent),
+          annualRatePercent,
           targetGoalNum
         )
       : null;
@@ -605,34 +629,7 @@ export function CalculatorView({
         </div>
       </header>
 
-      {/* 2. Intro Section Defining What Compound Interest Is */}
-      <section
-        aria-label="About the Compound Interest Calculator"
-        className="fw-panel p-5 flex items-center gap-4 bg-gradient-to-r from-[#faf8ff] to-[#f4fde8]"
-      >
-        <div className="w-14 h-14 rounded-2xl bg-white border border-[#dfd5f8] grid place-items-center p-1 shrink-0">
-          <Tuck className="w-full h-full object-contain" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <span className="fw-kicker !text-[10px] block text-[#5637ca]">Free Wealth Simulator</span>
-          <h2 className="text-base sm:text-lg font-black text-[#222038]">
-            What is the Compound Interest Calculator?
-          </h2>
-          <p className="text-xs sm:text-sm text-[#4b4563] leading-relaxed mt-0.5">
-            <strong>Compound interest</strong> is money making money for you! When you save or invest, your interest earns interest on itself—snowballing small monthly habits (like saving $50 or skipping a boba) into substantial long-term wealth.
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-            <span className="inline-flex items-center gap-1 font-bold text-[#285137] bg-[#e3f3d9] px-2.5 py-0.5 rounded-full">
-              <span>🏦</span> <strong>Safe Savings:</strong> Fixed APY backed by FDIC insurance up to $250,000.
-            </span>
-            <span className="inline-flex items-center gap-1 font-bold text-[#4f32a9] bg-[#eee6ff] px-2.5 py-0.5 rounded-full">
-              <span>📈</span> <strong>Market Investing:</strong> Index ETFs that fluctuate but historically compound higher.
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Goal Presets Grid matching Mission Map */}
+      {/* 2. Goal Presets Grid matching Mission Map */}
       <section aria-label="Pick a money goal" className="space-y-3">
         <header className="fw-section-heading flex-wrap">
           <div className="min-w-0">
@@ -672,7 +669,8 @@ export function CalculatorView({
                 key={card.id}
                 type="button"
                 aria-pressed={active}
-                onClick={() =>
+                onClick={() => {
+                  soundFx.playCoinPing();
                   applyScenario(
                     card.mode,
                     card.start,
@@ -680,8 +678,8 @@ export function CalculatorView({
                     card.rate,
                     card.months,
                     card.targetGoal
-                  )
-                }
+                  );
+                }}
                 className={`fw-panel fw-mission-tile transition-all ${
                   active ? 'ring-2 ring-[#7c5bea] shadow-sm bg-[#faf8ff]' : ''
                 }`}
@@ -710,7 +708,7 @@ export function CalculatorView({
             <NumberControlTile
               id={`${baseId}-start`}
               emoji="💵"
-              label="Starting Principal ($)"
+              label="Starting Cash ($)"
               valueStr={startingAmountStr}
               numericValue={startingAmount}
               onChange={setStartingAmountStr}
@@ -803,7 +801,7 @@ export function CalculatorView({
             <NumberControlTile
               id={`${baseId}-horizon`}
               emoji="⏳"
-              label="Investment Horizon (Months)"
+              label="How Long (Months)"
               valueStr={horizonStr}
               numericValue={horizonMonths}
               onChange={setHorizonStr}
@@ -855,7 +853,7 @@ export function CalculatorView({
                 {/* Clean .fw-facts metrics */}
                 <div className="fw-facts">
                   <div>
-                    <dt>Starting Principal</dt>
+                    <dt>Starting Cash</dt>
                     <dd>{formatCurrency(result.startingAmount)}</dd>
                   </div>
                   <div>
@@ -870,10 +868,53 @@ export function CalculatorView({
                   </div>
                 </div>
 
-                {/* Valuation Mode & Inflation Reality Check */}
+                {/* Visual Growth Meter: Your Cash vs Free Growth / Projected Loss */}
+                <div className="mt-4 space-y-1.5" aria-label="Cash versus growth breakdown">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+                    <span className="inline-flex items-center gap-1.5 text-[#222038]">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#5637ca] inline-block" aria-hidden="true" />
+                      <span>
+                        Your Cash ({formatCurrency(totalDeposits)} · {Math.round(cashSharePct)}%)
+                      </span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 ${
+                        isLoss ? 'text-[#be123c]' : 'text-[#15803d]'
+                      }`}
+                    >
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full inline-block ${
+                          isLoss ? 'bg-[#f43f5e]' : 'bg-[#58cc02]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {isLoss
+                          ? `Projected Loss (${result.formattedTotalGrowth} · ${Math.round(growthOrLossSharePct)}%)`
+                          : `Free Growth (+${result.formattedTotalGrowth} · ${Math.round(growthOrLossSharePct)}%)`}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="h-3 w-full rounded-full bg-[#ece6fa] overflow-hidden flex">
+                    <div
+                      className="h-full bg-[#5637ca] transition-all duration-300"
+                      style={{ width: `${cashSharePct}%` }}
+                    />
+                    {growthOrLossSharePct > 0 && (
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          isLoss ? 'bg-[#f43f5e]' : 'bg-[#58cc02]'
+                        }`}
+                        style={{ width: `${growthOrLossSharePct}%` }}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Today's Money & Inflation Reality Check */}
                 <div className="mt-3.5 pt-3 border-t border-[#e8e4f1] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-bold text-[#615d76]">Valuation Mode:</span>
+                    <span className="font-bold text-[#615d76]">Today&apos;s Money:</span>
                     <button
                       type="button"
                       onClick={() => setAdjustInflation(false)}
@@ -883,7 +924,7 @@ export function CalculatorView({
                           : 'bg-[#f3effa] text-[#615d76] hover:text-[#222038]'
                       }`}
                     >
-                      💵 Nominal Dollars
+                      💵 Future Dollars
                     </button>
                     <button
                       type="button"
@@ -902,7 +943,7 @@ export function CalculatorView({
                 {adjustInflation && inflationData && (
                   <div className="mt-3 p-3 rounded-xl bg-[#fff7ed] border border-[#ffedd5] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs animate-fadeIn">
                     <div>
-                      <span className="font-bold text-[#9a3412]">Real Purchasing Power:</span>{' '}
+                      <span className="font-bold text-[#9a3412]">In Today&apos;s Money:</span>{' '}
                       <strong className="text-sm font-black font-mono text-[#7c2d12]">
                         {inflationData.formattedRealPurchasingPower}
                       </strong>
@@ -914,216 +955,7 @@ export function CalculatorView({
                 )}
               </section>
 
-              {/* Where to Put Your Money: 3-Way Reality Check */}
-              {threeWay && (
-                <section
-                  aria-label="Where to Put Your Money Comparison"
-                  className="fw-panel p-5 space-y-3 bg-gradient-to-br from-white to-[#faf8ff]"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="fw-kicker !text-[10px] text-[#5637ca]">The Reality Check</span>
-                      <h3 className="text-base font-black text-[#222038]">
-                        Where to Put Your Money
-                      </h3>
-                    </div>
-                    <span className="text-xs font-bold text-[#615d76]">
-                      Same ${monthlyContribution}/mo deposit over {horizonMonths} mos
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {/* Megabank */}
-                    <div className="p-3 rounded-xl border border-[#e8e4f1] bg-[#faf9fc] space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-[#615d76]">🏦 Big Bank</span>
-                        <span className="font-mono text-[11px] text-[#8c889f]">0.01% APY</span>
-                      </div>
-                      <p className="text-base sm:text-lg font-black font-mono text-[#222038]">
-                        {threeWay.formattedBankFinalBalance}
-                      </p>
-                      <p className="text-[10px] font-semibold text-[#8c889f]">
-                        Traditional checking trap
-                      </p>
-                    </div>
-
-                    {/* HYSA */}
-                    <div className="p-3 rounded-xl border-2 border-[#58cc02] bg-[#f8fee7] space-y-1 shadow-xs">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-black text-[#285137]">🛡️ High-Yield</span>
-                        <span className="font-mono font-bold text-[11px] text-[#285137]">4.50% APY</span>
-                      </div>
-                      <p className="text-base sm:text-lg font-black font-mono text-[#15803d]">
-                        {threeWay.formattedHysaFinalBalance}
-                      </p>
-                      <p className="text-[10px] font-bold text-[#285137]">
-                        Safe, guaranteed, FDIC-insured
-                      </p>
-                    </div>
-
-                    {/* S&P 500 ETF */}
-                    <div className="p-3 rounded-xl border border-[#d8cbf8] bg-[#f7f4ff] space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-[#4f32a9]">📈 S&P 500 ETF</span>
-                        <span className="font-mono text-[11px] text-[#5637ca]">8.50% Hist.</span>
-                      </div>
-                      <p className="text-base sm:text-lg font-black font-mono text-[#4f32a9]">
-                        {threeWay.formattedEtfFinalBalance}
-                      </p>
-                      <p className="text-[10px] font-semibold text-[#5637ca]">
-                        Long-term wealth creator
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Money Left on the Table Banner */}
-                  <div className="p-3 rounded-xl bg-[#ecfccb] border border-[#bef264] flex items-center gap-2.5 text-xs text-[#285137] font-bold">
-                    <span className="text-lg" aria-hidden="true">💸</span>
-                    <div>
-                      <strong className="block text-xs font-black text-[#166534]">
-                        Money Left on the Table:
-                      </strong>
-                      <span>Leaving your savings in a 0.01% big bank account loses you </span>
-                      <strong className="font-black underline decoration-[#58cc02] text-[#166534]">
-                        {threeWay.formattedMoneyLeftOnTableHysa}
-                      </strong>
-                      <span> in free interest vs. an HYSA (or </span>
-                      <strong className="font-black underline decoration-[#7c3aed] text-[#4f32a9]">
-                        {threeWay.formattedMoneyLeftOnTableEtf}
-                      </strong>
-                      <span> vs. an S&P 500 ETF)!</span>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {/* Compounding Milestones & Rule of 72 */}
-              {tipping && (
-                <section
-                  aria-label="Compounding Milestones"
-                  className="fw-panel p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gradient-to-r from-[#faf8ff] to-[#f5f9ff]"
-                >
-                  <div className="space-y-1">
-                    <span className="fw-kicker !text-[10px] text-[#5637ca]">
-                      🎯 Compounding Tipping Point
-                    </span>
-                    {tipping.tippingPointMonth ? (
-                      <p className="text-xs font-semibold text-[#222038] leading-snug">
-                        Reached in <strong>Month {tipping.tippingPointMonth}</strong> (Yr {(tipping.tippingPointMonth / 12).toFixed(1)})! At this point, monthly interest surpasses your out-of-pocket monthly deposit.
-                      </p>
-                    ) : (
-                      <p className="text-xs font-semibold text-[#615d76] leading-snug">
-                        Keep depositing consistently to reach the crossover where monthly interest outpaces your deposit!
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1 sm:border-l sm:border-[#e8e4f1] sm:pl-3">
-                    <span className="fw-kicker !text-[10px] text-[#5637ca]">
-                      ⏳ Rule of 72 Doubling Clock
-                    </span>
-                    {tipping.ruleOf72Years ? (
-                      <p className="text-xs font-semibold text-[#222038] leading-snug">
-                        At a <strong>{annualRatePercent}%</strong> return rate, your balance doubles every <strong>~{tipping.ruleOf72Years} years</strong> on pure compound growth!
-                      </p>
-                    ) : (
-                      <p className="text-xs font-semibold text-[#615d76] leading-snug">
-                        At 0% yield, cash never doubles from interest alone.
-                      </p>
-                    )}
-                  </div>
-                </section>
-              )}
-
-              {/* Goal Solver & Target Timeline */}
-              <section
-                aria-label="Goal Solver and Target Timeline"
-                className="fw-panel p-4 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className="w-9 h-9 rounded-xl overflow-hidden border border-[#f4c6a8] shrink-0 bg-[#fff5ea]">
-                      <img
-                        src={paydayCover}
-                        alt="Maya goal solver"
-                        className="w-full h-full object-cover object-[76%_22%] scale-125"
-                      />
-                    </div>
-                    <div>
-                      <span className="fw-kicker !text-[10px] text-[#5637ca]">Goal Target Solver</span>
-                      <h3 className="text-sm font-black text-[#222038]">
-                        Target Goal: {formatCurrency(targetGoalNum)}
-                      </h3>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    {[1000, 2500, 5000, 10000, 25000].map((goal) => (
-                      <button
-                        key={goal}
-                        type="button"
-                        aria-label={`Target goal $${goal >= 1000 ? `${goal / 1000}k` : goal}`}
-                        onClick={() => setTargetGoalBalanceStr(String(goal))}
-                        className={`fw-quiet px-2 py-0.5 text-xs ${
-                          targetGoalNum === goal
-                            ? 'bg-[#272047] text-[#dbfb84] border-[#272047]'
-                            : ''
-                        }`}
-                      >
-                        ${goal >= 1000 ? `${goal / 1000}k` : goal}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {goalTimeline && (
-                  <div className="p-3 rounded-xl bg-[#faf9fc] border border-[#e8e4f1] space-y-1.5 text-xs">
-                    {goalTimeline.alreadyAchieved ? (
-                      <p className="font-bold text-[#15803d]">
-                        🎉 Goal already achieved with your starting principal!
-                      </p>
-                    ) : goalTimeline.isAchievable ? (
-                      <>
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-[#4b4563]">
-                            Estimated Time to Reach {formatCurrency(targetGoalNum)}:
-                          </span>
-                          <strong className="font-mono text-sm font-black text-[#222038]">
-                            {goalTimeline.monthsNeeded} months ({goalTimeline.yearsNeeded} yrs)
-                          </strong>
-                        </div>
-                        {goalTimeline.monthsSavedVsCash > 0 && (
-                          <p className="font-bold text-[#285137] bg-[#e3f3d9] px-2 py-1 rounded-md">
-                            🚀 Compound growth reaches this goal <strong>{goalTimeline.monthsSavedVsCash} months sooner</strong> than saving cash alone!
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <p className="text-[#be123c] font-semibold">
-                        Enter a monthly contribution or rate to project a goal timeline.
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Progress Bar */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs font-bold text-[#222038]">
-                    <span>Goal Progress: {progressToGoalPct}%</span>
-                    <span className="font-mono text-[#615d76]">
-                      {result.formattedFinalBalance} / {formatCurrency(targetGoalNum)}
-                    </span>
-                  </div>
-                  <progress
-                    aria-label="Goal Progress"
-                    value={Math.min(100, progressToGoalPct)}
-                    max={100}
-                    className="w-full h-2 rounded-full overflow-hidden accent-[#7c5bea]"
-                  />
-                </div>
-              </section>
-
-              {/* Tuck Companion Dialogue */}
+              {/* ONE Reactive Coach Tuck Companion Dialogue */}
               <section
                 aria-label="Tuck compound growth commentary"
                 className="fw-panel p-4 flex items-center gap-3.5 bg-gradient-to-r from-[#faf8ff] to-[#f4fde8]"
@@ -1194,6 +1026,356 @@ export function CalculatorView({
                   </p>
                 </div>
               </div>
+
+              {/* 3 Crisp Secondary Tabs */}
+              <div className="space-y-3">
+                <div
+                  role="tablist"
+                  aria-label="Calculator deep dives"
+                  className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#f3effa] border border-[#e5def6]"
+                >
+                  {[
+                    { id: 'compare' as const, label: '🏦 Compare Banks' },
+                    { id: 'goal' as const, label: '🎯 Hit My Goal' },
+                    { id: 'math' as const, label: '📊 Math & Table' },
+                  ].map((tabItem) => {
+                    const selected = activeSecondaryTab === tabItem.id;
+                    return (
+                      <button
+                        key={tabItem.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setActiveSecondaryTab(tabItem.id)}
+                        className={`px-2.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer text-center ${
+                          selected
+                            ? 'bg-white text-[#222038] shadow-xs border border-[#ddd5f3]'
+                            : 'text-[#615d76] hover:text-[#222038]'
+                        }`}
+                      >
+                        {tabItem.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Tab 1: Compare Banks (3-Way Reality Check) */}
+                {activeSecondaryTab === 'compare' && (
+                  <div role="tabpanel" aria-label="Compare Banks">
+                    {threeWay ? (
+                      <section
+                        aria-label="Where to Put Your Money Comparison"
+                        className="fw-panel p-5 space-y-3 bg-gradient-to-br from-white to-[#faf8ff]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="fw-kicker !text-[10px] text-[#5637ca]">The Reality Check</span>
+                            <h3 className="text-base font-black text-[#222038]">
+                              Where to Put Your Money
+                            </h3>
+                          </div>
+                          <span className="text-xs font-bold text-[#615d76]">
+                            Same ${monthlyContribution}/mo deposit over {horizonMonths} mos
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          {/* Megabank */}
+                          <div className="p-3 rounded-xl border border-[#e8e4f1] bg-[#faf9fc] space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-bold text-[#615d76]">🏦 Big Bank</span>
+                              <span className="font-mono text-[11px] text-[#8c889f]">0.01% APY</span>
+                            </div>
+                            <p className="text-base sm:text-lg font-black font-mono text-[#222038]">
+                              {threeWay.formattedBankFinalBalance}
+                            </p>
+                            <p className="text-[10px] font-semibold text-[#8c889f]">
+                              Traditional checking trap
+                            </p>
+                          </div>
+
+                          {/* HYSA */}
+                          <div className="p-3 rounded-xl border-2 border-[#58cc02] bg-[#f8fee7] space-y-1 shadow-xs">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-black text-[#285137]">🛡️ High-Yield</span>
+                              <span className="font-mono font-bold text-[11px] text-[#285137]">4.50% APY</span>
+                            </div>
+                            <p className="text-base sm:text-lg font-black font-mono text-[#15803d]">
+                              {threeWay.formattedHysaFinalBalance}
+                            </p>
+                            <p className="text-[10px] font-bold text-[#285137]">
+                              Variable rate · FDIC-insured principal
+                            </p>
+                          </div>
+
+                          {/* S&P 500 ETF */}
+                          <div className="p-3 rounded-xl border border-[#d8cbf8] bg-[#f7f4ff] space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-bold text-[#4f32a9]">📈 S&P 500 ETF</span>
+                              <span className="font-mono text-[11px] text-[#5637ca]">8.50% Hist.</span>
+                            </div>
+                            <p className="text-base sm:text-lg font-black font-mono text-[#4f32a9]">
+                              {threeWay.formattedEtfFinalBalance}
+                            </p>
+                            <p className="text-[10px] font-semibold text-[#5637ca]">
+                              Long-term wealth creator
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Money Left on the Table Banner */}
+                        <div className="p-3 rounded-xl bg-[#ecfccb] border border-[#bef264] flex items-center gap-2.5 text-xs text-[#285137] font-bold">
+                          <span className="text-lg" aria-hidden="true">💸</span>
+                          <div>
+                            <strong className="block text-xs font-black text-[#166534]">
+                              Money Left on the Table:
+                            </strong>
+                            <span>Leaving your savings in a 0.01% big bank account loses you </span>
+                            <strong className="font-black underline decoration-[#58cc02] text-[#166534]">
+                              {threeWay.formattedMoneyLeftOnTableHysa}
+                            </strong>
+                            <span> in free interest vs. an HYSA (or </span>
+                            <strong className="font-black underline decoration-[#7c3aed] text-[#4f32a9]">
+                              {threeWay.formattedMoneyLeftOnTableEtf}
+                            </strong>
+                            <span> vs. an S&P 500 ETF)!</span>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] font-semibold text-[#615d76]">
+                          🏦 <strong>Safe Savings note:</strong> Variable APY (HYSA) or Fixed APY (CD) — FDIC insures deposits up to $250,000.
+                        </p>
+                      </section>
+                    ) : (
+                      <section className="fw-panel p-5 text-xs font-semibold text-[#615d76]">
+                        Set <strong>How Long (Months)</strong> to at least 1 month to compare Big Bank, High-Yield, and S&amp;P 500 ETF returns.
+                      </section>
+                    )}
+                  </div>
+                )}
+
+                {/* Tab 2: Hit My Goal (Goal Solver & Target Timeline) */}
+                {activeSecondaryTab === 'goal' && (
+                  <div role="tabpanel" aria-label="Hit My Goal">
+                    <section
+                      aria-label="When Do I Hit My Goal"
+                      className="fw-panel p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className="w-9 h-9 rounded-xl overflow-hidden border border-[#f4c6a8] shrink-0 bg-[#fff5ea]">
+                            <img
+                              src={paydayCover}
+                              alt="Maya goal solver"
+                              className="w-full h-full object-cover object-[76%_22%] scale-125"
+                            />
+                          </div>
+                          <div>
+                            <span className="fw-kicker !text-[10px] text-[#5637ca]">When Do I Hit My Goal?</span>
+                            <h3 className="text-sm font-black text-[#222038]">
+                              Target Goal: {formatCurrency(targetGoalNum)}
+                            </h3>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[1000, 2500, 5000, 10000, 25000].map((goal) => (
+                            <button
+                              key={goal}
+                              type="button"
+                              aria-label={`Target goal $${goal >= 1000 ? `${goal / 1000}k` : goal}`}
+                              onClick={() => setTargetGoalBalanceStr(String(goal))}
+                              className={`fw-quiet px-2 py-0.5 text-xs ${
+                                targetGoalNum === goal
+                                  ? 'bg-[#272047] text-[#dbfb84] border-[#272047]'
+                                  : ''
+                              }`}
+                            >
+                              ${goal >= 1000 ? `${goal / 1000}k` : goal}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {goalTimeline && (
+                        <div className="p-3 rounded-xl bg-[#faf9fc] border border-[#e8e4f1] space-y-1.5 text-xs">
+                          {goalTimeline.alreadyAchieved ? (
+                            <p className="font-bold text-[#15803d]">
+                              🎉 Goal already achieved with your starting cash!
+                            </p>
+                          ) : goalTimeline.isAchievable ? (
+                            <>
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-[#4b4563]">
+                                  Estimated Time to Reach {formatCurrency(targetGoalNum)}:
+                                </span>
+                                <strong className="font-mono text-sm font-black text-[#222038]">
+                                  {goalTimeline.monthsNeeded} months ({goalTimeline.yearsNeeded} yrs)
+                                </strong>
+                              </div>
+                              {goalTimeline.monthsSavedVsCash > 0 && (
+                                <p className="font-bold text-[#285137] bg-[#e3f3d9] px-2 py-1 rounded-md">
+                                  🚀 Compound growth reaches this goal <strong>{goalTimeline.monthsSavedVsCash} months sooner</strong> than saving cash alone!
+                                </p>
+                              )}
+                              {goalTimeline.monthsSavedVsCash < 0 && (
+                                <p className="font-bold text-[#9a3412] bg-[#ffedd5] px-2 py-1 rounded-md">
+                                  📉 Takes {Math.abs(goalTimeline.monthsSavedVsCash)}{' '}
+                                  {Math.abs(goalTimeline.monthsSavedVsCash) === 1 ? 'month' : 'months'} longer due to negative returns than 0% cash.
+                                </p>
+                              )}
+                            </>
+                          ) : (
+                            <p className="text-[#be123c] font-semibold">
+                              {goalTimeline.unreachableReason ??
+                                'Enter a monthly contribution or rate to project a goal timeline.'}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Progress Bar */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-bold text-[#222038]">
+                          <span>Goal Progress: {progressToGoalPct}%</span>
+                          <span className="font-mono text-[#615d76]">
+                            {result.formattedFinalBalance} / {formatCurrency(targetGoalNum)}
+                          </span>
+                        </div>
+                        <progress
+                          aria-label="Goal Progress"
+                          value={Math.min(100, progressToGoalPct)}
+                          max={100}
+                          className="w-full h-2 rounded-full overflow-hidden accent-[#7c5bea]"
+                        />
+                      </div>
+                    </section>
+                  </div>
+                )}
+
+                {/* Tab 3: Math & Table (Compounding Milestones + Paginated Breakdown) */}
+                {activeSecondaryTab === 'math' && (
+                  <div role="tabpanel" aria-label="Math and Table" className="space-y-3">
+                    {tipping && (
+                      <section
+                        aria-label="Compounding Milestones"
+                        className="fw-panel p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gradient-to-r from-[#faf8ff] to-[#f5f9ff]"
+                      >
+                        <div className="space-y-1">
+                          <span className="fw-kicker !text-[10px] text-[#5637ca]">
+                            🎯 Compounding Tipping Point
+                          </span>
+                          {tipping.tippingPointMonth ? (
+                            <p className="text-xs font-semibold text-[#222038] leading-snug">
+                              Reached in <strong>Month {tipping.tippingPointMonth}</strong> (Yr {(tipping.tippingPointMonth / 12).toFixed(1)})! At this point, monthly interest surpasses your out-of-pocket monthly deposit.
+                            </p>
+                          ) : (
+                            <p className="text-xs font-semibold text-[#615d76] leading-snug">
+                              Keep depositing consistently to reach the crossover where monthly interest outpaces your deposit!
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="space-y-1 sm:border-l sm:border-[#e8e4f1] sm:pl-3">
+                          <span className="fw-kicker !text-[10px] text-[#5637ca]">
+                            ⏳ Rule of 72 Doubling Clock
+                          </span>
+                          {tipping.ruleOf72Years ? (
+                            <p className="text-xs font-semibold text-[#222038] leading-snug">
+                              At a <strong>{annualRatePercent}%</strong> return rate, your balance doubles every <strong>~{tipping.ruleOf72Years} years</strong> on pure compound growth!
+                            </p>
+                          ) : (
+                            <p className="text-xs font-semibold text-[#615d76] leading-snug">
+                              At 0% or negative yield, cash does not double from interest alone.
+                            </p>
+                          )}
+                        </div>
+                      </section>
+                    )}
+
+                    {(() => {
+                      const PAGE_SIZE = 24;
+                      const totalRows = result.breakdown.length;
+                      const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
+                      const currentPage = Math.min(tablePage, totalPages - 1);
+                      const startIdx = showAllTableRows ? 0 : currentPage * PAGE_SIZE;
+                      const endIdx = showAllTableRows ? totalRows : Math.min(totalRows, startIdx + PAGE_SIZE);
+                      const visibleRows = result.breakdown.slice(startIdx, endIdx);
+
+                      return (
+                        <div className="rounded-2xl border-2 border-[#e8e4f1] bg-white p-3 sm:p-4 shadow-sm overflow-x-auto animate-fadeIn">
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <div>
+                              <h4 className="text-xs font-black text-[#222038] uppercase tracking-wider">
+                                Month-by-Month Breakdown
+                              </h4>
+                              <p className="text-[11px] font-bold text-[#615d76]">
+                                Showing months {totalRows === 0 ? 0 : startIdx + 1}–{endIdx} of {totalRows}
+                              </p>
+                            </div>
+                            {totalRows > PAGE_SIZE && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllTableRows((prev) => !prev)}
+                                className="fw-quiet px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                              >
+                                {showAllTableRows ? `Paginate (${PAGE_SIZE}/page)` : `Show All (${totalRows})`}
+                              </button>
+                            )}
+                          </div>
+                          <table className="min-w-full text-xs font-mono">
+                            <thead>
+                              <tr className="border-b border-[#e8e4f1] text-[#615d76]">
+                                <th className="py-2 text-left">Mo</th>
+                                <th className="py-2 text-right">Start</th>
+                                <th className="py-2 text-right">Interest</th>
+                                <th className="py-2 text-right">Deposit</th>
+                                <th className="py-2 text-right">Balance</th>
+                                <th className="py-2 text-right">Total Int</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#f0ecf9]">
+                              {visibleRows.map((row) => (
+                                <tr key={row.month} className="hover:bg-[#fbf9ff]">
+                                  <td className="py-1.5 text-left text-[#615d76]">{row.month}</td>
+                                  <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.startBalance)}</td>
+                                  <td className="py-1.5 text-right text-[#15803d] font-bold">{formatCurrency(row.interestEarned)}</td>
+                                  <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.contribution)}</td>
+                                  <td className="py-1.5 text-right text-[#222038] font-black">{formatCurrency(row.endBalance)}</td>
+                                  <td className="py-1.5 text-right text-[#5b43a7]">{formatCurrency(row.cumulativeInterest)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          {!showAllTableRows && totalPages > 1 && (
+                            <div className="mt-3 pt-2.5 border-t border-[#e8e4f1] flex items-center justify-between gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => setTablePage(Math.max(0, currentPage - 1))}
+                                disabled={currentPage === 0}
+                                className="fw-quiet px-3 py-1 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                ← Previous
+                              </button>
+                              <span className="font-mono font-bold text-[#615d76]">
+                                Page {currentPage + 1} of {totalPages}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setTablePage(Math.min(totalPages - 1, currentPage + 1))}
+                                disabled={currentPage >= totalPages - 1}
+                                className="fw-quiet px-3 py-1 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                Next →
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div
@@ -1205,127 +1387,32 @@ export function CalculatorView({
               </span>
               <p className="text-base font-bold text-[#7b402a]">Please correct the input errors above.</p>
               <p className="text-xs text-[#7b402a]/80">
-                Ensure your rates, principal, and time horizon are valid numbers within supported bounds.
+                Ensure your rates, starting cash, and time length are valid numbers within supported bounds.
               </p>
             </div>
           )}
-
-          {/* Collapsible Monthly Amortization Table */}
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => setShowTable((prev) => !prev)}
-              className="fw-quiet w-full py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2"
-            >
-              <span>{showTable ? '▲' : '▼'}</span>
-              <span>
-                {showTable
-                  ? 'Hide Monthly Amortization Table'
-                  : `Inspect the Math · View Monthly Table (${result?.breakdown.length ?? 0} Months)`}
-              </span>
-            </button>
-
-            {showTable && result && (() => {
-              const PAGE_SIZE = 24;
-              const totalRows = result.breakdown.length;
-              const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
-              const currentPage = Math.min(tablePage, totalPages - 1);
-              const startIdx = showAllTableRows ? 0 : currentPage * PAGE_SIZE;
-              const endIdx = showAllTableRows ? totalRows : Math.min(totalRows, startIdx + PAGE_SIZE);
-              const visibleRows = result.breakdown.slice(startIdx, endIdx);
-
-              return (
-                <div className="mt-3 rounded-2xl border-2 border-[#e8e4f1] bg-white p-3 sm:p-4 shadow-sm overflow-x-auto animate-fadeIn">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <div>
-                      <h4 className="text-xs font-black text-[#222038] uppercase tracking-wider">
-                        Monthly Amortization Schedule
-                      </h4>
-                      <p className="text-[11px] font-bold text-[#615d76]">
-                        Showing months {totalRows === 0 ? 0 : startIdx + 1}–{endIdx} of {totalRows}
-                      </p>
-                    </div>
-                    {totalRows > PAGE_SIZE && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllTableRows((prev) => !prev)}
-                        className="fw-quiet px-2.5 py-1 text-[11px] font-bold cursor-pointer"
-                      >
-                        {showAllTableRows ? `Paginate (${PAGE_SIZE}/page)` : `Show All (${totalRows})`}
-                      </button>
-                    )}
-                  </div>
-                  <table className="min-w-full text-xs font-mono">
-                    <thead>
-                      <tr className="border-b border-[#e8e4f1] text-[#615d76]">
-                        <th className="py-2 text-left">Mo</th>
-                        <th className="py-2 text-right">Start</th>
-                        <th className="py-2 text-right">Interest</th>
-                        <th className="py-2 text-right">Deposit</th>
-                        <th className="py-2 text-right">Balance</th>
-                        <th className="py-2 text-right">Total Int</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f0ecf9]">
-                      {visibleRows.map((row) => (
-                        <tr key={row.month} className="hover:bg-[#fbf9ff]">
-                          <td className="py-1.5 text-left text-[#615d76]">{row.month}</td>
-                          <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.startBalance)}</td>
-                          <td className="py-1.5 text-right text-[#15803d] font-bold">{formatCurrency(row.interestEarned)}</td>
-                          <td className="py-1.5 text-right text-[#615d76]">{formatCurrency(row.contribution)}</td>
-                          <td className="py-1.5 text-right text-[#222038] font-black">{formatCurrency(row.endBalance)}</td>
-                          <td className="py-1.5 text-right text-[#5b43a7]">{formatCurrency(row.cumulativeInterest)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {!showAllTableRows && totalPages > 1 && (
-                    <div className="mt-3 pt-2.5 border-t border-[#e8e4f1] flex items-center justify-between gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setTablePage(Math.max(0, currentPage - 1))}
-                        disabled={currentPage === 0}
-                        className="fw-quiet px-3 py-1 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                      >
-                        ← Previous
-                      </button>
-                      <span className="font-mono font-bold text-[#615d76]">
-                        Page {currentPage + 1} of {totalPages}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setTablePage(Math.min(totalPages - 1, currentPage + 1))}
-                        disabled={currentPage >= totalPages - 1}
-                        className="fw-quiet px-3 py-1 text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                      >
-                        Next →
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
         </div>
       </div>
 
-      {/* Mandatory Disclosures Footer */}
-      <footer className="rounded-2xl border border-[#e8e4f1] bg-[#fbf9ff] p-3.5 sm:p-4 text-[11px] text-[#615d76] space-y-1.5">
-        <h4 className="font-extrabold text-[#222038] text-xs">
-          ⚖️ Mandatory Financial Disclosures & Contract Assumptions
-        </h4>
-        <ul className="list-disc pl-4 space-y-1">
-          <li>
-            <strong className="text-[#222038]">Effective Annual Rate:</strong> Compounded monthly using{' '}
-            <span className="font-mono font-bold">i = (1 + r)^(1/12) - 1</span>. End-of-month contributions accrue interest beginning the following month.
-          </li>
-          <li>
-            <strong className="text-[#222038]">Exclusions:</strong> Excludes taxes, inflation, advisory fees, transaction fees, and expense ratios.
-          </li>
-          <li>
-            <strong className="text-[#222038]">No Guarantee:</strong> Projections are educational only. Investment markets fluctuate, past performance is no guarantee of future returns, and principal losses can occur.
-          </li>
-        </ul>
+      {/* Collapsed Disclosures Footer */}
+      <footer className="rounded-2xl border border-[#e8e4f1] bg-[#fbf9ff] px-4 py-2.5 text-[11px] text-[#615d76]">
+        <details>
+          <summary className="cursor-pointer font-bold text-[#4b4563] select-none flex items-center justify-between gap-2">
+            <span>ⓘ Educational estimates only · View formulas &amp; assumptions</span>
+          </summary>
+          <ul className="list-disc pl-4 space-y-1 mt-2.5 pt-2.5 border-t border-[#e8e4f1]">
+            <li>
+              <strong className="text-[#222038]">Effective Annual Rate:</strong> Compounded monthly using{' '}
+              <span className="font-mono font-bold">i = (1 + r)^(1/12) - 1</span>. End-of-month contributions accrue interest beginning the following month.
+            </li>
+            <li>
+              <strong className="text-[#222038]">Exclusions:</strong> Excludes taxes, inflation, advisory fees, transaction fees, and expense ratios.
+            </li>
+            <li>
+              <strong className="text-[#222038]">No Guarantee:</strong> Projections are educational only. Investment markets fluctuate, past performance is no guarantee of future returns, and principal losses can occur.
+            </li>
+          </ul>
+        </details>
       </footer>
     </div>
   );

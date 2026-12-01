@@ -80,20 +80,20 @@ class QuestTrackerService {
   }
 
   private hasStoredSimulationPositions(accountId?: string): boolean {
-    if (typeof window === 'undefined' || !accountId) return true;
+    if (typeof window === 'undefined' || !accountId) return false;
     try {
       const raw = localStorage.getItem(`fw-practice:v1:market-replay:${accountId}`);
-      if (!raw) return true;
+      if (!raw) return false;
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return true;
+      if (!parsed || typeof parsed !== 'object') return false;
       const activeId = typeof parsed.activeSimulationId === 'string' ? parsed.activeSimulationId : '';
       const wallets = parsed.wallets && typeof parsed.wallets === 'object' ? parsed.wallets : null;
-      if (!wallets) return true;
+      if (!wallets) return false;
       const activeWallet = activeId && wallets[activeId] ? wallets[activeId] : null;
       const positions = activeWallet?.positions ?? [];
-      return Array.isArray(positions) && positions.some((p: { quantity?: number }) => Number(p?.quantity ?? 0) > 0);
+      return Array.isArray(positions) && positions.length > 0 && positions.some((p: { quantity?: number }) => Number(p?.quantity ?? 0) > 0);
     } catch {
-      return true;
+      return false;
     }
   }
 
@@ -159,7 +159,7 @@ class QuestTrackerService {
     }
 
     if (scorePct >= 100) {
-      state = this.tryUnlockBadge(state, 'badge-zero-leak', 'Zero Lookahead Oracle 🔮', accountId);
+      state = this.tryUnlockBadge(state, 'badge-zero-leak', 'Market Mastery Oracle 🔮', accountId);
     }
 
     this.finalizeUpdate(currentState, state, accountId);

@@ -64,6 +64,12 @@ describe('QuestTrackerService', () => {
     questTracker.recordSimulationAdvance('sim-user', false);
     expect(loadAuraState('sim-user').badges.find((b) => b.id === 'badge-diamond-hands')?.unlocked).toBe(false);
 
+    // Advancing without stored simulation positions should also not progress Diamond Hands
+    questTracker.recordSimulationAdvance('no-pos-user');
+    questTracker.recordSimulationAdvance('no-pos-user');
+    questTracker.recordSimulationAdvance('no-pos-user');
+    expect(loadAuraState('no-pos-user').badges.find((b) => b.id === 'badge-diamond-hands')?.unlocked).toBe(false);
+
     // Holding positions across 3 simulation sessions unlocks Diamond Hands
     questTracker.recordSimulationAdvance('sim-user', true);
     questTracker.recordSimulationAdvance('sim-user', true);

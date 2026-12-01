@@ -88,6 +88,7 @@ describe('DailyDropModal Component', () => {
     );
     fireEvent.click(screen.getByTestId('lucky-card-1'));
     expect(updatedState?.points).toBe(state.points + 1000);
+    expect(updatedState?.badges.find((b) => b.id === 'badge-lucky-bull')?.unlocked).toBe(true);
     unmountEpic();
 
     // 3. Rare roll: 0.25 -> 25% (< 40%)

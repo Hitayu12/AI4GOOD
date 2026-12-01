@@ -381,4 +381,92 @@ describe('PortfolioView Component — Portfolio & Performance View', () => {
     // Equity curve point for current session should match $1,020.00
     expect(screen.getByTestId('equity-point-2024-01-03')).toBeInTheDocument();
   });
+
+  // Test 10: simulation.initial_cash in cents ($1,000 = 100_000) converts accurately to $1,000.00
+  it('10. converts simulation.initial_cash in cents accurately for $1,000 runs (100_000 cents)', () => {
+    render(
+      <PortfolioView
+        simulation={{
+          id: 'sim_1k',
+          dataset_id: 'us-sp500-sample-2024',
+          symbols: ['AAPL'],
+          start_session: '2024-01-02',
+          end_session: '2024-01-08',
+          current_session: '2024-01-03',
+          current_time: '2024-01-03T21:00:00Z',
+          initial_cash: 100_000, // $1,000.00 in cents
+          status: 'active',
+          version: 2,
+        }}
+        cash="1050.00"
+        totalEquity="1050.00"
+        positions={[]}
+      />
+    );
+
+    expect(screen.getByTestId('perf-initial-cash')).toHaveTextContent('$1,000.00');
+    expect(screen.getByTestId('metric-total-return')).toHaveTextContent('+5.00%');
+  });
+
+  // Test 11: Keyboard accessibility on SVG equity points (focus-visible ring + Enter/Space)
+  it('11. supports keyboard activation (Enter/Space) and visible focus ring on SVG equity curve points', () => {
+    const curve = [
+      { session_date: '2024-01-02', total_equity: '1000.00' },
+      { session_date: '2024-01-03', total_equity: '1040.00' },
+    ];
+
+    render(
+      <PortfolioView
+        initialCash={1000}
+        currentSession="2024-01-03"
+        equityCurve={curve}
+      />
+    );
+
+    const point = screen.getByTestId('equity-point-2024-01-03');
+    expect(point.getAttribute('class')).toContain('focus-visible:stroke-[#5637ca]');
+    expect(point.getAttribute('class')).not.toContain('focus:outline-none');
+
+    fireEvent.keyDown(point, { key: 'Enter' });
+    expect(screen.getByTestId('equity-tooltip')).toBeInTheDocument();
+    expect(screen.getByTestId('tooltip-total-equity')).toHaveTextContent('$1,040.00');
+
+    fireEvent.keyDown(point, { key: 'Escape' });
+    expect(screen.queryByTestId('equity-tooltip')).toBeNull();
+
+    fireEvent.keyDown(point, { key: ' ' });
+    expect(screen.getByTestId('equity-tooltip')).toBeInTheDocument();
+  });
+
+  // Test 12: What-If shock simulator displays Survival Score badge and Tuck reaction
+  it('12. renders Survival Score badge and Tuck reaction in What-If shock simulator', () => {
+    const positions: Position[] = [
+      {
+        symbol: 'AAPL',
+        quantity: 5,
+        cost_basis: '180.00',
+        market_price: '200.00',
+        market_value: '1000.00',
+        unrealized_pnl: '100.00',
+      },
+    ];
+
+    render(
+      <PortfolioView
+        initialCash={1000}
+        cash="0.00"
+        totalEquity="1000.00"
+        positions={positions}
+      />
+    );
+
+    expect(screen.getByTestId('shock-survival-score')).toHaveTextContent('Survival Score: 90%');
+    expect(screen.getByTestId('shock-tuck-reaction')).toHaveTextContent(/Cash cushion holds strong/i);
+
+    const slider = screen.getByLabelText(/Simulated drop:/i);
+    fireEvent.change(slider, { target: { value: '40' } });
+
+    expect(screen.getByTestId('shock-survival-score')).toHaveTextContent('Survival Score: 60%');
+    expect(screen.getByTestId('shock-tuck-reaction')).toHaveTextContent(/Big drop alert/i);
+  });
 });

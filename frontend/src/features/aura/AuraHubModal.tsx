@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AuraBadge, AuraQuest, AuraState } from './auraTypes';
-import { applyInfiniteRizzCheck, computeStreakMultiplier, computeTier } from './auraService';
+import { applyInfiniteRizzCheck, computeStreakMultiplier, computeTier, loadAuraState } from './auraService';
 import { soundFx } from '../gamification/soundFxService';
 import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 import { useModalFocus } from '../../components/common/useModalFocus';
@@ -36,15 +36,17 @@ export function AuraHubModal({
   const hasClaimedToday = auraState.lastClaimDate === todayStr;
 
   const handleClaimDaily = () => {
-    if (hasClaimedToday) return;
-    const bonus = Math.round(250 * auraState.multiplier);
-    const newPoints = auraState.points + bonus;
-    const newStreak = auraState.streakDays + 1;
-    const newMultiplier = Math.max(auraState.multiplier, computeStreakMultiplier(newStreak));
+    const hasStored = typeof window !== 'undefined' && localStorage.getItem('ai4good_aura_state_v1') !== null;
+    const latestState = hasStored ? loadAuraState() : auraState;
+    if (hasClaimedToday || latestState.lastClaimDate === todayStr) return;
+    const bonus = Math.round(250 * latestState.multiplier);
+    const newPoints = latestState.points + bonus;
+    const newStreak = latestState.streakDays + 1;
+    const newMultiplier = Math.max(latestState.multiplier, computeStreakMultiplier(newStreak));
     const tierInfo = computeTier(newPoints);
 
     const updated = applyInfiniteRizzCheck({
-      ...auraState,
+      ...latestState,
       points: newPoints,
       streakDays: newStreak,
       multiplier: newMultiplier,
@@ -71,7 +73,7 @@ export function AuraHubModal({
       ? 2500
       : auraState.level === 4
       ? 5000
-      : 10000;
+      : 10000 + (auraState.level - 5) * 15000;
   const progressPercent = Math.min(
     100,
     Math.max(
@@ -150,7 +152,7 @@ export function AuraHubModal({
                   {auraState.tier}
                 </span>
                 <span className="text-[10px] text-slate-400">
-                  (Level {auraState.level} of 5)
+                  {auraState.level > 5 ? `(Level ${auraState.level} • Prestige)` : `(Level ${auraState.level} of 5)`}
                 </span>
               </div>
             </div>

@@ -138,12 +138,12 @@ export function formatVolume(volume: number): string {
 
 function getTuckPickReaction(prediction: -1 | 0 | 1, symbol: string): string {
   if (prediction === 1) {
-    return `Bullish call on ${symbol}! Now tap Advance Day → to see tomorrow's price! 🐾`;
+    return `Bullish call on ${symbol}! Now tap Next Day → to see tomorrow's price! 🐾`;
   }
   if (prediction === 0) {
-    return `Steady call on ${symbol}! Tap Advance Day → to see if buyers and sellers tie! 🐾`;
+    return `Steady call on ${symbol}! Tap Next Day → to see if buyers and sellers tie! 🐾`;
   }
-  return `Spotting a dip on ${symbol}? Tap Advance Day → to test your hunch! 🐾`;
+  return `Spotting a dip on ${symbol}? Tap Next Day → to test your hunch! 🐾`;
 }
 
 function getTuckIdlePrompt(
@@ -183,7 +183,7 @@ function getGirlCoachTip(params: {
     return 'Round complete! Tap +30 Days above to keep trading or Reset Run to beat your score!';
   }
   if (tradeSuccessNotice) {
-    return `${tradeSuccessNotice} Tap Advance Day → to see how your shares do tomorrow!`;
+    return `${tradeSuccessNotice} Tap Next Day → to see how your shares do tomorrow!`;
   }
   if (predictionOutcome === 'match') {
     return `Nice read on ${symbol}! Want to put virtual cash behind your next call?`;
@@ -294,8 +294,10 @@ function MarketReplayChart({
   const labelStep = bars.length > 10 ? Math.ceil(bars.length / 7) : 1;
 
   const latestBar = bars[bars.length - 1];
-  const activeBar = hoveredIdx !== null && bars[hoveredIdx] ? bars[hoveredIdx] : latestBar;
-  const prevClose = bars.length >= 2 ? parseFloat(bars[bars.length - 2].close) : parseFloat(latestBar.open);
+  const activeIdx = hoveredIdx !== null && bars[hoveredIdx] ? hoveredIdx : bars.length - 1;
+  const activeBar = bars[activeIdx];
+  const prevClose =
+    activeIdx > 0 ? parseFloat(bars[activeIdx - 1].close) : parseFloat(activeBar.open);
   const activeClose = parseFloat(activeBar.close);
   const deltaDollars = activeClose - prevClose;
   const deltaPct = prevClose > 0 ? (deltaDollars / prevClose) * 100 : 0;
@@ -325,6 +327,7 @@ function MarketReplayChart({
               ${parseFloat(latestBar.close).toFixed(2)}
             </span>
             <span
+              data-testid="chart-delta-pill"
               className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
                 isUpDay ? 'bg-[#58cc02]/25 text-[#a7f37a]' : 'bg-[#ff4b4b]/25 text-[#ffb499]'
               }`}
@@ -470,6 +473,7 @@ function MarketReplayChart({
                       width={hitBandW}
                       height={chartH}
                       fill="transparent"
+                      data-testid={`chart-hit-${bar.session_date}`}
                     />
                     {isCur && (
                       <circle cx={x} cy={y} r={11} fill="#dbfb84" fillOpacity="0.22" />
@@ -568,7 +572,7 @@ function MarketReplayChart({
 
       {bars.length === 1 && (
         <p className="mt-1 text-center text-[11px] font-bold text-[#d8cbf8]">
-          Day 1 starting price — pick Higher, Flat, or Lower and tap Advance Day →!
+          Day 1 starting price — pick Higher, Flat, or Lower and tap Next Day →!
         </p>
       )}
     </div>
@@ -740,6 +744,22 @@ export function SimulationView({
     }
   };
 
+  const revaluePositionsForSession = (currentPositions: Position[], sessionDate: string) =>
+    currentPositions.map((pos) => {
+      const bars = filterVisibleMarketData(pos.symbol, sessionDate);
+      const bar = bars[bars.length - 1];
+      const newPrice = bar ? parseFloat(bar.close) : parseFloat(pos.market_price);
+      const costBasis = parseFloat(pos.cost_basis);
+      const marketVal = (pos.quantity * newPrice).toFixed(2);
+      const pnl = (pos.quantity * (newPrice - costBasis)).toFixed(2);
+      return {
+        ...pos,
+        market_price: newPrice.toFixed(2),
+        market_value: marketVal,
+        unrealized_pnl: pnl,
+      };
+    });
+
   const handleAdvanceSession = async () => {
     setAdvanceError(null);
     setPredictionResult('');
@@ -813,20 +833,7 @@ export function SimulationView({
         (sum, pos) => sum + parseFloat(pos.market_value),
         0
       );
-      const updatedPositions = positions.map((pos) => {
-        const bars = filterVisibleMarketData(pos.symbol, updated.current_session);
-        const bar = bars[bars.length - 1];
-        const newPrice = bar ? parseFloat(bar.close) : parseFloat(pos.market_price);
-        const costBasis = parseFloat(pos.cost_basis);
-        const marketVal = (pos.quantity * newPrice).toFixed(2);
-        const pnl = (pos.quantity * (newPrice - costBasis)).toFixed(2);
-        return {
-          ...pos,
-          market_price: newPrice.toFixed(2),
-          market_value: marketVal,
-          unrealized_pnl: pnl,
-        };
-      });
+      const updatedPositions = revaluePositionsForSession(positions, updated.current_session);
       setPositions(updatedPositions);
 
       if (updatedPositions.length > 0) {
@@ -868,6 +875,84 @@ export function SimulationView({
       } else {
         setAdvanceError({ message: 'Unexpected failure while advancing simulation session.' });
         setAnnouncement('Advance failed.');
+      }
+    } finally {
+      setIsAdvancing(false);
+    }
+  };
+
+  const handleSkipDays = async (days: number = 5) => {
+    setAdvanceError(null);
+    setPrediction(undefined);
+    setPredictionResult('');
+    setPredictionOutcome(null);
+    setDayHoldingDelta(null);
+    setTradeSuccessNotice(null);
+
+    if (activeSimulation.status === 'completed') {
+      return;
+    }
+
+    setIsAdvancing(true);
+
+    try {
+      let latestSim = activeSimulation;
+      for (let step = 0; step < days; step++) {
+        if (latestSim.status === 'completed') break;
+        const result: AdvanceSimulationResponse = await simService.advanceSimulation(
+          latestSim.id,
+          latestSim.version
+        );
+        latestSim = result.simulation;
+      }
+
+      setSimulations((prev) =>
+        prev.map((s) => (s.id === latestSim.id ? { ...latestSim } : s))
+      );
+
+      const prevHoldingsValue = positions.reduce(
+        (sum, pos) => sum + parseFloat(pos.market_value),
+        0
+      );
+      const updatedPositions = revaluePositionsForSession(positions, latestSim.current_session);
+      setPositions(updatedPositions);
+
+      if (updatedPositions.length > 0) {
+        const nextHoldingsValue = updatedPositions.reduce(
+          (sum, pos) => sum + parseFloat(pos.market_value),
+          0
+        );
+        const delta = nextHoldingsValue - prevHoldingsValue;
+        setDayHoldingDelta(delta);
+        if (delta > 0) {
+          soundFx.playCoinPing();
+        } else {
+          soundFx.playTactileClick();
+        }
+      } else {
+        soundFx.playTactileClick();
+      }
+
+      if (latestSim.status === 'completed') {
+        triggerConfetti({ particleCount: 90 });
+      }
+
+      onAdvance?.(latestSim);
+      onSimulationChange?.(latestSim);
+      questTracker.recordSimulationAdvance(storageScope);
+      setAnnouncement(
+        `Skipped ahead to ${latestSim.current_session} (Status: ${latestSim.status}).`
+      );
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setAdvanceError({ code: err.code, message: err.message });
+        setAnnouncement(`Skip failed: ${err.message}`);
+      } else if (err instanceof Error) {
+        setAdvanceError({ message: err.message });
+        setAnnouncement(`Skip failed: ${err.message}`);
+      } else {
+        setAdvanceError({ message: 'Unexpected failure while skipping days.' });
+        setAnnouncement('Skip failed.');
       }
     } finally {
       setIsAdvancing(false);
@@ -999,6 +1084,14 @@ export function SimulationView({
   const totalReturnDollars = totalEquityDollars - initialCashDollars;
   const totalReturnPct =
     initialCashDollars > 0 ? (totalReturnDollars / initialCashDollars) * 100 : 0;
+  const completionRank =
+    totalReturnPct >= 5
+      ? { grade: 'S', label: 'Market Legend', badgeClass: 'bg-[#dbfb84] text-[#242042] border-[#a9cf42]' }
+      : totalReturnPct >= 1
+      ? { grade: 'A', label: 'Sharp Investor', badgeClass: 'bg-[#58cc02] text-white border-[#46a302]' }
+      : totalReturnPct >= -2
+      ? { grade: 'B', label: 'Steady Hands', badgeClass: 'bg-[#ffc800] text-[#242042] border-[#d9a700]' }
+      : { grade: 'C', label: 'Lesson Learned', badgeClass: 'bg-[#ff9b85] text-[#42202d] border-[#e07058]' };
 
   const handleExecuteTrade = () => {
     setTradeValidationError(null);
@@ -1250,41 +1343,31 @@ export function SimulationView({
       {/* 2. Top Progress & Wallet HUD */}
       <section
         role="region"
-        aria-label="Curriculum Time Cursor Banner"
+        aria-label="Market Replay Status Banner"
         data-testid="time-cursor-banner"
         className="fw-panel p-4 sm:p-5 shadow-sm space-y-3.5"
       >
-        {/* Top Row: Badges + Run Controls */}
+        {/* Top Row: Title + Run Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-sm font-black text-[#222038]">
               <span aria-hidden="true">🎮</span>
               <span>Market Replay</span>
             </span>
-            <span className="fw-kicker !text-[10px] px-2.5 py-0.5 rounded-full bg-[#f3effa] text-[#5637ca]">
-              Curriculum Time Cursor
+            <span
+              data-testid="hud-day-counter"
+              className="px-2.5 py-0.5 rounded-full text-xs font-black bg-[#f3effa] text-[#5637ca]"
+            >
+              Day {activeSessionIndex + 1} / {totalCalendarSessions}
             </span>
-            {activeSimulation.status === 'completed' ? (
+            {activeSimulation.status === 'completed' && (
               <span
                 data-testid="simulation-status-badge"
                 className="px-2.5 py-0.5 rounded-full text-xs font-black bg-[#ffe9da] text-[#7b402a]"
               >
                 Completed
               </span>
-            ) : (
-              <span
-                data-testid="simulation-status-badge"
-                className="px-2.5 py-0.5 rounded-full text-xs font-black bg-[#d7ffb8] text-[#285137]"
-              >
-                Active
-              </span>
             )}
-            <span
-              data-testid="simulation-version"
-              className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#f8f7fc] text-[#615d76] border border-[#e8e4f1]"
-            >
-              v{activeSimulation.version}
-            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1341,7 +1424,7 @@ export function SimulationView({
         <div className="flex flex-col sm:flex-row sm:items-center gap-3">
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-sm sm:text-base font-black text-[#222038]">
-              Day {activeSessionIndex + 1} of {totalCalendarSessions}
+              Day {activeSessionIndex + 1} / {totalCalendarSessions}
             </span>
             <span
               data-testid="cursor-current-session"
@@ -1377,40 +1460,47 @@ export function SimulationView({
           </span>
         </div>
 
-        {/* Clean 3-Chip Wallet & Streak HUD */}
+        {/* Clean Teen Wallet & Streak HUD */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#eefbe5] border border-[#b8dfa4] text-xs">
-              <span className="font-bold text-[#285137]">💵 Cash Balance:</span>
+            <div
+              data-testid="hud-net-worth"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#f4f0ff] border border-[#d6c6fa] text-xs"
+            >
+              <span className="font-bold text-[#4f32a9]">💼 Net Worth:</span>
+              <span className="font-mono font-black text-[#222038]">
+                {formatUSD(totalEquityDollars)}
+              </span>
+              <LossGainBadge
+                dollarValue={totalReturnDollars}
+                percentValue={totalReturnPct}
+                size="sm"
+              />
+            </div>
+
+            <div
+              data-testid="hud-cash-left"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#eefbe5] border border-[#b8dfa4] text-xs"
+            >
+              <span className="font-bold text-[#285137]">💵 Cash Left:</span>
               <span className="font-mono font-black text-[#1d402a]">
                 {formatUSD(cashCents / 100)}
               </span>
             </div>
 
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#f4f0ff] border border-[#d6c6fa] text-xs">
-              <span className="font-bold text-[#4f32a9]">💼 Holdings:</span>
-              <span className="font-mono font-black text-[#222038]">
-                {formatUSD(totalMarketValueDollars)}
-              </span>
-              {positions.length > 0 && (
-                <LossGainBadge
-                  dollarValue={totalReturnDollars}
-                  percentValue={totalReturnPct}
-                  size="sm"
-                />
-              )}
+            <div
+              data-testid="hud-streak"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#fff7d6] border border-[#ffd84d] text-xs font-black text-[#7a5200]"
+            >
+              <span aria-hidden="true">🔥</span>
+              <span>{streak} Streak</span>
             </div>
 
-            {streak > 0 ? (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#fff7d6] border border-[#ffd84d] text-xs font-black text-[#7a5200]">
-                <span aria-hidden="true">🔥</span>
-                <span>{streak} streak</span>
-              </div>
-            ) : predictions > 0 ? (
+            {predictions > 0 && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#f8f7fc] border border-[#e5ddf8] text-xs font-bold text-[#615d76]">
                 <span>⭐ {correctPredictions}/{predictions} calls right</span>
               </div>
-            ) : null}
+            )}
           </div>
 
           <div className="flex items-center gap-2 text-[11px] text-[#615d76] font-mono">
@@ -1489,7 +1579,7 @@ export function SimulationView({
                 >
                   {datasets.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.label} ({d.synthetic ? 'Synthetic' : 'Real'})
+                      {d.label} ({d.synthetic ? 'Practice Data' : 'Real Market'})
                     </option>
                   ))}
                 </select>
@@ -1558,16 +1648,29 @@ export function SimulationView({
               <div className="w-12 h-12 rounded-2xl bg-[#dbfb84] text-[#242042] flex items-center justify-center text-2xl shrink-0">
                 🏆
               </div>
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-[#dbfb84]">
-                  Run Complete!
-                </span>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#dbfb84]">
+                    Run Complete!
+                  </span>
+                  <span
+                    data-testid="completion-rank-badge"
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${completionRank.badgeClass}`}
+                  >
+                    Rank {completionRank.grade} · {completionRank.label}
+                  </span>
+                </div>
                 <h3 className="text-base sm:text-lg font-black text-white">
                   Final Portfolio Value:{' '}
-                  <span className="text-[#dbfb84]">{formatUSD(totalEquityDollars)}</span>
+                  <span className="text-[#dbfb84]">{formatUSD(totalEquityDollars)}</span>{' '}
+                  <span className="text-xs font-mono text-[#eee6ff]/90">
+                    ({totalReturnPct >= 0 ? '+' : ''}
+                    {totalReturnPct.toFixed(2)}%)
+                  </span>
                 </h3>
-                <p className="text-xs text-[#eee6ff]/85">
-                  Want to keep going? Add 30 more days or replay from Day 1!
+                <p data-testid="run-target-summary" className="text-xs text-[#eee6ff]/85">
+                  Run Target: Beat {formatUSD(initialCashDollars)} —{' '}
+                  {totalReturnDollars >= 0 ? 'Target hit! 🎯' : 'Almost there! Try +30 Days or Reset to beat your start.'}
                 </p>
               </div>
             </div>
@@ -1783,26 +1886,38 @@ export function SimulationView({
               })}
             </div>
 
-            {/* Step 4: Advance Session Button */}
-            <button
-              type="button"
-              data-testid="advance-session-btn"
-              onClick={handleAdvanceSession}
-              disabled={isAdvancing || activeSimulation.status === 'completed'}
-              aria-disabled={isAdvancing || activeSimulation.status === 'completed'}
-              className="fw-button fw-button-lime w-full py-3 px-6 text-sm flex items-center justify-center gap-2 cursor-pointer select-none"
-            >
-              {isAdvancing ? (
-                <span>Advancing...</span>
-              ) : activeSimulation.status === 'completed' ? (
-                'Simulation Completed'
-              ) : (
-                <>
-                  <span>Advance Session →</span>
-                  <span className="sr-only">Advance Day</span>
-                </>
-              )}
-            </button>
+            {/* Step 4: Next Day & Skip 5 Days Buttons */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                data-testid="advance-session-btn"
+                onClick={handleAdvanceSession}
+                disabled={isAdvancing || activeSimulation.status === 'completed'}
+                aria-disabled={isAdvancing || activeSimulation.status === 'completed'}
+                className="fw-button fw-button-lime flex-1 py-3 px-6 text-sm flex items-center justify-center gap-2 cursor-pointer select-none"
+              >
+                {isAdvancing ? (
+                  <span>Advancing...</span>
+                ) : activeSimulation.status === 'completed' ? (
+                  'Simulation Completed'
+                ) : (
+                  <>
+                    <span>Next Day →</span>
+                    <span className="sr-only">Advance Day</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="skip-5-days-btn"
+                onClick={() => handleSkipDays(5)}
+                disabled={isAdvancing || activeSimulation.status === 'completed'}
+                aria-disabled={isAdvancing || activeSimulation.status === 'completed'}
+                className={`${TACTILE_BTN_BASE} py-3 px-4 text-xs sm:text-sm bg-[#f4f0ff] border-[#d3c2fa] text-[#4f32a9] hover:bg-[#eae2ff] shrink-0`}
+              >
+                Skip 5 Days ⏩
+              </button>
+            </div>
           </section>
 
           {/* MAYA (THE GIRL CHARACTER)'S QUICK TRADE CARD */}
@@ -1825,7 +1940,7 @@ export function SimulationView({
                     Maya&apos;s Quick Trade
                   </span>
                   <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-white border border-[#fde68a] text-[#92400e]">
-                    Owned: {currentHeldShares} shs
+                    You own: {currentHeldShares} shares
                   </span>
                 </div>
                 <p className="relative text-xs font-bold text-[#451a03] leading-snug">
@@ -1912,9 +2027,12 @@ export function SimulationView({
                   <button
                     type="button"
                     onClick={() => {
-                      const maxShares = Math.max(1, Math.floor((cashCents / 100) / activeSessionPrice));
+                      const priceCents = Math.round(activeSessionPrice * 100);
+                      const maxShares = priceCents > 0 ? Math.floor(cashCents / priceCents) : 0;
                       setTradeQtyInput(maxShares.toString());
-                      setTradeValidationError(null);
+                      setTradeValidationError(
+                        maxShares === 0 ? 'Not enough cash to buy 1 share at this price.' : null
+                      );
                     }}
                     className="px-2.5 py-1 rounded-xl text-[11px] font-extrabold bg-[#eefbe5] text-[#285137] border border-[#b8dfa4] hover:bg-[#e1f7d2] transition-colors cursor-pointer"
                   >
@@ -1981,7 +2099,7 @@ export function SimulationView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-sm font-black text-[#222038]">
-              💼 Active Simulation Holdings
+              💼 Your Stocks
             </span>
             <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#eee6ff] text-[#4f32a9]">
               {positions.length} {positions.length === 1 ? 'Stock' : 'Stocks'}
@@ -2064,97 +2182,85 @@ export function SimulationView({
         )}
       </section>
 
-      {/* 4. COLLAPSIBLE DETAILS & AUDIT LOGS (Keeps main arcade 100% uncluttered!) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {/* Price Table & Zero-Lookahead Lock Details */}
-        <details className="rounded-2xl bg-white border-2 border-[#e5ddf8] px-4 py-3">
-          <summary className="cursor-pointer font-extrabold text-xs sm:text-sm text-[#4f32a9] flex items-center justify-between select-none">
-            <span>
-              📊 Price Table &amp; Locked Days ({visibleMarketData.length} open · {lockedSessionDates.length} locked)
-            </span>
-            <span className="text-[11px] font-bold text-[#615d76]">Expand ▾</span>
-          </summary>
+      {/* 4. COLLAPSIBLE DETAILS & AUDIT LOG (Keeps main arcade 100% uncluttered!) */}
+      <details className="rounded-2xl bg-white border-2 border-[#e5ddf8] px-4 py-3">
+        <summary className="cursor-pointer font-extrabold text-xs sm:text-sm text-[#4f32a9] flex items-center justify-between select-none">
+          <span>
+            📊 Price History &amp; Order Log ({visibleMarketData.length} open · {lockedSessionDates.length} locked · {transactions.length} orders)
+          </span>
+          <span className="text-[11px] font-bold text-[#615d76]">Expand ▾</span>
+        </summary>
 
-          <div className="pt-4 space-y-4">
-            <div className="overflow-x-auto rounded-xl border border-[#e8e4f1]">
-              <table className="w-full text-left text-xs" aria-label="Market Data Table">
-                <thead>
-                  <tr className="border-b border-[#e8e4f1] bg-[#f6f3ff] text-[#4f32a9] font-extrabold">
-                    <th className="py-2 px-2.5">Session</th>
-                    <th className="py-2 px-2.5">Open</th>
-                    <th className="py-2 px-2.5">High</th>
-                    <th className="py-2 px-2.5">Low</th>
-                    <th className="py-2 px-2.5">Close</th>
-                    <th className="py-2 px-2.5 text-right">Volume</th>
+        <div className="pt-4 space-y-4">
+          <div className="overflow-x-auto rounded-xl border border-[#e8e4f1]">
+            <table className="w-full text-left text-xs" aria-label="Market Data Table">
+              <thead>
+                <tr className="border-b border-[#e8e4f1] bg-[#f6f3ff] text-[#4f32a9] font-extrabold">
+                  <th className="py-2 px-2.5">Day</th>
+                  <th className="py-2 px-2.5">Open</th>
+                  <th className="py-2 px-2.5">High</th>
+                  <th className="py-2 px-2.5">Low</th>
+                  <th className="py-2 px-2.5">Close</th>
+                  <th className="py-2 px-2.5 text-right">Volume</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e8e4f1] font-mono">
+                {visibleMarketData.map((bar) => (
+                  <tr
+                    key={bar.session_date}
+                    data-testid={`market-data-row-${bar.session_date}`}
+                    className="hover:bg-[#fbfaff]"
+                  >
+                    <td className="py-2 px-2.5 font-bold text-[#222038]">
+                      {bar.session_date}
+                    </td>
+                    <td className="py-2 px-2.5 text-[#222038]">${parseFloat(bar.open).toFixed(2)}</td>
+                    <td className="py-2 px-2.5 text-[#222038]">${parseFloat(bar.high).toFixed(2)}</td>
+                    <td className="py-2 px-2.5 text-[#222038]">${parseFloat(bar.low).toFixed(2)}</td>
+                    <td className="py-2 px-2.5 font-bold text-[#222038]">${parseFloat(bar.close).toFixed(2)}</td>
+                    <td className="py-2 px-2.5 text-right text-[#615d76]">{formatVolume(bar.volume)}</td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-[#e8e4f1] font-mono">
-                  {visibleMarketData.map((bar) => (
-                    <tr
-                      key={bar.session_date}
-                      data-testid={`market-data-row-${bar.session_date}`}
-                      className="hover:bg-[#fbfaff]"
-                    >
-                      <td className="py-2 px-2.5 font-bold text-[#222038]">
-                        {bar.session_date}
-                      </td>
-                      <td className="py-2 px-2.5 text-[#222038]">${parseFloat(bar.open).toFixed(2)}</td>
-                      <td className="py-2 px-2.5 text-[#222038]">${parseFloat(bar.high).toFixed(2)}</td>
-                      <td className="py-2 px-2.5 text-[#222038]">${parseFloat(bar.low).toFixed(2)}</td>
-                      <td className="py-2 px-2.5 font-bold text-[#222038]">${parseFloat(bar.close).toFixed(2)}</td>
-                      <td className="py-2 px-2.5 text-right text-[#615d76]">{formatVolume(bar.volume)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div
-              data-testid="future-data-locked-banner"
-              className="rounded-2xl border border-[#dfd5f8] bg-[#f6f3ff] p-3.5 space-y-2.5"
-            >
-              <h4 className="text-xs font-black text-[#4f32a9]">
-                🔒 Future Market Prices Locked
-              </h4>
-              <p className="text-[11px] text-[#615d76] leading-relaxed">
-                Future prices are locked until the session is advanced. Market data beyond{' '}
-                <strong className="text-[#222038]">{activeSimulation.current_session}</strong> is withheld to prevent lookahead bias.
-              </p>
-
-              {lockedSessionDates.length > 0 ? (
-                <div className="grid grid-cols-2 gap-1.5">
-                  {lockedSessionDates.map((date) => (
-                    <div
-                      key={date}
-                      data-testid={`locked-session-${date}`}
-                      className="flex items-center justify-between p-2 rounded-xl border border-dashed border-[#cfc1fa] bg-white text-[#615d76] text-[11px]"
-                    >
-                      <span className="font-mono font-semibold">{date}</span>
-                      <span className="font-bold text-[#4f32a9]">Locked</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-[11px] font-bold text-[#285137] bg-[#e3f3d9] border border-[#b8dfa4] p-2.5 rounded-xl">
-                  {hasSimulatedExtension
-                    ? 'All calendar sessions in this run (historical + simulated extension) have been unlocked.'
-                    : 'All calendar sessions in this historical dataset have been unlocked.'}
-                </div>
-              )}
-            </div>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </details>
 
-        {/* Order Audit Log & Dataset Metadata */}
-        <details className="rounded-2xl bg-white border-2 border-[#e5ddf8] px-4 py-3">
-          <summary className="cursor-pointer font-extrabold text-xs sm:text-sm text-[#4f32a9] flex items-center justify-between select-none">
-            <span>
-              🧾 Order Log ({transactions.length}) &amp; Dataset Info
-            </span>
-            <span className="text-[11px] font-bold text-[#615d76]">Expand ▾</span>
-          </summary>
+          <div
+            data-testid="future-data-locked-banner"
+            className="rounded-2xl border border-[#dfd5f8] bg-[#f6f3ff] p-3.5 space-y-2.5"
+          >
+            <h4 className="text-xs font-black text-[#4f32a9]">
+              🔒 Future Market Prices Locked
+            </h4>
+            <p className="text-[11px] text-[#615d76] leading-relaxed">
+              Future prices stay locked until you advance. Market data beyond{' '}
+              <strong className="text-[#222038]">{activeSimulation.current_session}</strong> stays hidden so you trade without peeking ahead.
+            </p>
 
-          <div className="pt-4 space-y-4">
+            {lockedSessionDates.length > 0 ? (
+              <div className="grid grid-cols-2 gap-1.5">
+                {lockedSessionDates.map((date) => (
+                  <div
+                    key={date}
+                    data-testid={`locked-session-${date}`}
+                    className="flex items-center justify-between p-2 rounded-xl border border-dashed border-[#cfc1fa] bg-white text-[#615d76] text-[11px]"
+                  >
+                    <span className="font-mono font-semibold">{date}</span>
+                    <span className="font-bold text-[#4f32a9]">Locked</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11px] font-bold text-[#285137] bg-[#e3f3d9] border border-[#b8dfa4] p-2.5 rounded-xl">
+                {hasSimulatedExtension
+                  ? 'All days in this run (historical + practice extension) have been unlocked.'
+                  : 'All days in this historical dataset have been unlocked.'}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-xs font-black text-[#4f32a9]">🧾 Order Log ({transactions.length})</h4>
             {transactions.length > 0 ? (
               <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 font-mono text-[11px]">
                 {transactions.slice(0, 8).map((txn) => (
@@ -2184,81 +2290,84 @@ export function SimulationView({
             ) : (
               <p className="text-xs text-[#615d76]">No orders placed yet in this run.</p>
             )}
-
-            <Card data-testid="dataset-metadata-card" className="!p-3.5 !rounded-2xl bg-[#fbfaff] border-[#e8e4f1]">
-              <div className="space-y-2.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-black text-[#222038]" data-testid="dataset-label">
-                    {activeDataset.label}
-                  </h3>
-                  {activeDataset.synthetic ? (
-                    <span
-                      data-testid="dataset-type-badge"
-                      className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffe9da] text-[#7b402a]"
-                    >
-                      Synthetic Fixture / Demo Data
-                    </span>
-                  ) : hasSimulatedExtension ? (
-                    <span
-                      data-testid="dataset-type-badge"
-                      className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffe9da] text-[#7b402a]"
-                    >
-                      Historical + Simulated Extension (No Corporate Actions)
-                    </span>
-                  ) : (
-                    <span
-                      data-testid="dataset-type-badge"
-                      className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#e3f3d9] text-[#285137]"
-                    >
-                      Verified Real Historical Data (No Corporate Actions)
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#615d76]">
-                  <span>
-                    <strong className="text-[#222038]">Source:</strong>{' '}
-                    <span data-testid="dataset-source">{activeDataset.source}</span>
-                  </span>
-                  <span className="font-mono text-[#4f32a9]" data-testid="dataset-id">
-                    {activeDataset.id}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1 pt-1" data-testid="symbol-universe">
-                  {activeDataset.symbols.map((sym) => (
-                    <span
-                      key={sym}
-                      data-testid={`symbol-badge-${sym}`}
-                      className="px-1.5 py-0.5 rounded bg-[#f6f3ff] text-[#4f32a9] font-mono text-[10px] font-semibold border border-[#e8e4f1]"
-                    >
-                      {sym}
-                    </span>
-                  ))}
-                </div>
-
-                <div
-                  data-testid="limitation-disclosure"
-                  className="text-[11px] text-[#615d76] rounded-xl bg-white border border-[#e8e4f1] p-2.5 leading-relaxed"
-                >
-                  <strong className="text-[#222038]">Educational Price-Only Model Disclosure (MVP):</strong>{' '}
-                  This simulation executes against unadjusted daily OHLCV prices. Corporate actions, including
-                  dividends and stock splits, margin borrowing, short selling, and options execution are strictly
-                  excluded in this MVP educational release.
-                  {hasSimulatedExtension && (
-                    <>
-                      {' '}
-                      <strong className="text-[#7b402a]">Simulated Extension Active:</strong>{' '}
-                      Sessions after {historicalEnd} (through {activeSimulation.end_session}) use
-                      deterministically generated simulated prices rather than real historical market data.
-                    </>
-                  )}
-                </div>
-              </div>
-            </Card>
           </div>
-        </details>
-      </div>
+
+          <Card data-testid="dataset-metadata-card" className="!p-3.5 !rounded-2xl bg-[#fbfaff] border-[#e8e4f1]">
+            <div className="space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-black text-[#222038]" data-testid="dataset-label">
+                  {activeDataset.label}
+                </h3>
+                {activeDataset.synthetic ? (
+                  <span
+                    data-testid="dataset-type-badge"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffe9da] text-[#7b402a]"
+                  >
+                    Practice Market Data
+                  </span>
+                ) : hasSimulatedExtension ? (
+                  <span
+                    data-testid="dataset-type-badge"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffe9da] text-[#7b402a]"
+                  >
+                    Historical + Practice Extension (No Corporate Actions)
+                  </span>
+                ) : (
+                  <span
+                    data-testid="dataset-type-badge"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#e3f3d9] text-[#285137]"
+                  >
+                    Verified Real Historical Data (No Corporate Actions)
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#615d76]">
+                <span>
+                  <strong className="text-[#222038]">Source:</strong>{' '}
+                  <span data-testid="dataset-source">
+                    {activeDataset.synthetic
+                      ? 'Practice Market Data'
+                      : activeDataset.source.replace(/\bOHLCV\b/gi, 'Market Price')}
+                  </span>
+                </span>
+                <span className="font-mono text-[#4f32a9]" data-testid="dataset-id">
+                  {activeDataset.id}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1 pt-1" data-testid="symbol-universe">
+                {activeDataset.symbols.map((sym) => (
+                  <span
+                    key={sym}
+                    data-testid={`symbol-badge-${sym}`}
+                    className="px-1.5 py-0.5 rounded bg-[#f6f3ff] text-[#4f32a9] font-mono text-[10px] font-semibold border border-[#e8e4f1]"
+                  >
+                    {sym}
+                  </span>
+                ))}
+              </div>
+
+              <div
+                data-testid="limitation-disclosure"
+                className="text-[11px] text-[#615d76] rounded-xl bg-white border border-[#e8e4f1] p-2.5 leading-relaxed"
+              >
+                <strong className="text-[#222038]">Practice Rules:</strong>{' '}
+                This replay uses unadjusted daily open, high, low, close, and volume prices. Corporate actions, including
+                dividends and stock splits, margin borrowing, short selling, and options execution are excluded in this practice mode.
+                {hasSimulatedExtension && (
+                  <>
+                    {' '}
+                    <strong className="text-[#7b402a]">Practice Extension Active:</strong>{' '}
+                    Days after {historicalEnd} (through {activeSimulation.end_session}) use
+                    simulated practice prices rather than real historical market data.
+                  </>
+                )}
+              </div>
+            </div>
+          </Card>
+        </div>
+      </details>
     </div>
   );
 }

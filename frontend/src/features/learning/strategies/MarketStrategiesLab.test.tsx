@@ -76,4 +76,22 @@ describe('MarketStrategiesLab Component', () => {
       screen.getByText(/You preserve emergency liquidity while locking in guaranteed yields/i)
     ).toBeInTheDocument();
   });
+
+  it('uses a teen-friendly $5-$500 slider scale and renders plain-English tooltips for SIPC, UCITS, EU DGS, and XEON', () => {
+    render(<MarketStrategiesLab currentTopicId="etf-basics" />);
+
+    const slider = screen.getByRole('slider', { name: /Monthly Deposit/i });
+    expect(slider).toHaveAttribute('min', '5');
+    expect(slider).toHaveAttribute('max', '500');
+    expect(slider).toHaveValue('50');
+
+    expect(screen.getByText(/US Broker-Failure Shield/i)).toBeInTheDocument();
+    expect(screen.getByText(/EU Investor-Safe ETF Rules/i)).toBeInTheDocument();
+    expect(screen.getByText(/EU Bank Cash Insurance/i)).toBeInTheDocument();
+    expect(screen.getByText(/Euro Overnight Cash ETF/i)).toBeInTheDocument();
+
+    // Clicking a decoder chip reveals its full plain-English tooltip explanation
+    fireEvent.click(screen.getByRole('button', { name: /XEON/i }));
+    expect(screen.getByText(/tracks the European Central Bank short-term rate/i)).toBeInTheDocument();
+  });
 });

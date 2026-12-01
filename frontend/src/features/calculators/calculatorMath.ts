@@ -294,6 +294,7 @@ export interface GoalTimelineResult {
   alreadyAchieved: boolean;
   monthsSavedVsCash: number;
   isAchievable: boolean;
+  unreachableReason?: string;
 }
 
 export function calculateGoalTimeline(
@@ -312,13 +313,15 @@ export function calculateGoalTimeline(
     };
   }
 
-  if (monthlyContribution <= 0 && annualRatePercent <= 0) {
+  const r = annualRatePercent / 100;
+  if (r <= -1) {
     return {
       monthsNeeded: Infinity,
       yearsNeeded: '∞',
       alreadyAchieved: false,
       monthsSavedVsCash: 0,
       isAchievable: false,
+      unreachableReason: 'Return rate of -100% or lower wipes out balances before reaching your goal.',
     };
   }
 
@@ -327,20 +330,70 @@ export function calculateGoalTimeline(
     ? Math.ceil((targetGoal - startingAmount) / monthlyContribution)
     : Infinity;
 
-  const r = annualRatePercent / 100;
-  if (r <= 0) {
+  if (r === 0) {
+    if (monthlyContribution <= 0) {
+      return {
+        monthsNeeded: Infinity,
+        yearsNeeded: '∞',
+        alreadyAchieved: false,
+        monthsSavedVsCash: 0,
+        isAchievable: false,
+        unreachableReason: 'Add a monthly deposit or positive return rate to reach your goal.',
+      };
+    }
     return {
       monthsNeeded: cashNeeded,
-      yearsNeeded: Number.isFinite(cashNeeded) ? (cashNeeded / 12).toFixed(1) : '∞',
+      yearsNeeded: (cashNeeded / 12).toFixed(1),
       alreadyAchieved: false,
       monthsSavedVsCash: 0,
-      isAchievable: Number.isFinite(cashNeeded),
+      isAchievable: true,
     };
   }
 
   const i = Math.pow(1 + r, 1 / 12) - 1;
   const numerator = targetGoal * i + monthlyContribution;
   const denominator = startingAmount * i + monthlyContribution;
+
+  if (r < 0) {
+    // At a negative return (i < 0), monthly shrinkage is startingAmount * |i|.
+    // If deposits do not exceed initial monthly shrinkage, the balance shrinks away from targetGoal.
+    if (denominator <= 0) {
+      return {
+        monthsNeeded: Infinity,
+        yearsNeeded: '∞',
+        alreadyAchieved: false,
+        monthsSavedVsCash: 0,
+        isAchievable: false,
+        unreachableReason:
+          'At this negative return, monthly losses equal or exceed your deposits so your balance shrinks instead of reaching your goal.',
+      };
+    }
+
+    // Even when growing initially, negative-rate recurrence caps asymptotically at monthlyContribution / |i|.
+    if (numerator <= 0) {
+      const steadyStateCap = formatCurrency(monthlyContribution / Math.abs(i));
+      return {
+        monthsNeeded: Infinity,
+        yearsNeeded: '∞',
+        alreadyAchieved: false,
+        monthsSavedVsCash: 0,
+        isAchievable: false,
+        unreachableReason: `At ${annualRatePercent}% annual return, losses cap your balance around ${steadyStateCap} — below your ${formatCurrency(targetGoal)} goal.`,
+      };
+    }
+
+    const rawMonths = Math.log(numerator / denominator) / Math.log(1 + i);
+    const monthsNeeded = Math.ceil(rawMonths);
+    const monthsSaved = Number.isFinite(cashNeeded) ? cashNeeded - monthsNeeded : 0;
+
+    return {
+      monthsNeeded,
+      yearsNeeded: (monthsNeeded / 12).toFixed(1),
+      alreadyAchieved: false,
+      monthsSavedVsCash: monthsSaved,
+      isAchievable: true,
+    };
+  }
 
   if (denominator <= 0 || numerator <= denominator) {
     return {
@@ -349,6 +402,9 @@ export function calculateGoalTimeline(
       alreadyAchieved: false,
       monthsSavedVsCash: 0,
       isAchievable: Number.isFinite(cashNeeded),
+      unreachableReason: Number.isFinite(cashNeeded)
+        ? undefined
+        : 'Add a monthly deposit or starting cash to reach your goal.',
     };
   }
 
