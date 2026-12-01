@@ -1,9 +1,10 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import LearningView from './LearningView';
-import { loadAuraState } from '../aura/auraService';
+import { loadAuraState, saveAuraState } from '../aura/auraService';
 import { Quiz } from '../../api/types';
 import { QuizScoringData } from './content/serverAnswerKeys';
+import { soundFx } from '../gamification/soundFxService';
 
 describe('LearningView Component', () => {
   beforeEach(() => {
@@ -24,23 +25,32 @@ describe('LearningView Component', () => {
     expect(screen.getByRole('button', { name: /Options Primer \(Educational Only\)/i })).toBeInTheDocument();
   });
 
-  it('displays lesson content, source links, and verified curriculum badge when selecting a lesson', () => {
+  it('displays focused story stage by default without textbook/quiz dump, and toggles Full Reference Notes drawer', () => {
     render(<LearningView />);
 
-    // Check initial lesson (CDs)
+    // Check initial lesson (CDs) starts cleanly on Stage 1 Story without Quiz or Reference Notes dumped
     expect(screen.getByTestId('verified-curriculum-badge')).toHaveTextContent(/Verified Curriculum/i);
     expect(screen.queryByTestId('draft-status-badge')).not.toBeInTheDocument();
     expect(screen.queryByText(/Draft Content/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Submit Quiz/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reference-notes-drawer')).not.toBeInTheDocument();
+    expect(screen.getByText(/Chapter 1 of 4/i)).toBeInTheDocument();
+
+    // Opening the Full Reference Notes drawer reveals the textbook & official sources
+    fireEvent.click(screen.getByRole('button', { name: /Full Reference Notes/i }));
+    expect(screen.getByTestId('reference-notes-drawer')).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: /https:\/\/www.fdic.gov\/resources\/deposit-insurance\/financial-products-insured\//i })
     ).toBeInTheDocument();
 
-    // Select "Introduction to Stocks" lesson
+    // Select "Introduction to Stocks" lesson -> resets cleanly to Stage 1 with Reference Notes tucked away
     const stocksNavBtn = screen.getByRole('button', { name: /Introduction to Stocks/i });
     fireEvent.click(stocksNavBtn);
 
-    // Verify Stocks content and sources render
     expect(screen.getByRole('heading', { level: 3, name: /Introduction to Stocks/i })).toBeInTheDocument();
+    expect(screen.queryByTestId('reference-notes-drawer')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Full Reference Notes/i }));
     expect(screen.getByText(/A stock \(also known as an equity share\) represents fractional ownership/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /https:\/\/www.investor.gov\/introduction-investing\/investing-basics\/investment-products\/stocks/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /https:\/\/www.finra.org\/investors\/investing\/investment-products\/stocks/i })).toBeInTheDocument();
@@ -49,11 +59,14 @@ describe('LearningView Component', () => {
     const etfNavBtn = screen.getByRole('button', { name: /Exchange-Traded Funds \(ETFs\)/i });
     fireEvent.click(etfNavBtn);
     expect(screen.getByRole('heading', { level: 3, name: /Exchange-Traded Funds \(ETFs\)/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Full Reference Notes/i }));
     expect(screen.getByText(/An Exchange-Traded Fund \(ETF\) is a pooled investment vehicle/i)).toBeInTheDocument();
   });
 
   it('validates that every question is answered before submitting and prevents submission', () => {
     render(<LearningView />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
     const submitBtn = screen.getByRole('button', { name: /Submit Quiz/i });
     fireEvent.click(submitBtn);
@@ -73,6 +86,8 @@ describe('LearningView Component', () => {
 
   it('submits attempt with correct answers, returning score feedback and explanations', () => {
     render(<LearningView />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
     // Answer all 4 questions correctly for default CDs quiz
     // Q1: time deposit
@@ -180,6 +195,8 @@ describe('LearningView Component', () => {
       />
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+
     // Fail attempt: 3 of 5 correct (60.00% < 80.00%)
     fireEvent.click(screen.getByLabelText('Correct Option 1'));
     fireEvent.click(screen.getByLabelText('Correct Option 2'));
@@ -220,6 +237,8 @@ describe('LearningView Component', () => {
 
   it('allows retrying quiz to reset selections and attempt state', () => {
     render(<LearningView />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
     // Select all 4
     fireEvent.click(screen.getByLabelText(/A time deposit account that holds a fixed sum/i));
@@ -291,8 +310,8 @@ describe('LearningView Component', () => {
       expect(loadAuraState('test-learner').points).toBe(25);
       expect(storageEventSpy).toHaveBeenCalledTimes(1);
 
-      // 4. Advancing to card 2 awards another +25 Aura (+50 total) on correct Quick Check
-      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
+      // 4. Advancing to chapter 2 awards another +25 Aura (+50 total) on correct Quick Check
+      fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
       fireEvent.click(screen.getByRole('button', { name: /Usually no — it is one lump sum/i }));
 
       expect(screen.getByText(/✓ \+25 Aura/i)).toBeInTheDocument();
@@ -317,46 +336,187 @@ describe('LearningView Component', () => {
     }
   });
 
-  it('presents Bridge to Practice after completing the 4 micro-cards and awards +50 Aura', () => {
+  it('prevents skipping Quick Checks when clicking Finish Story Cards and keeps Step 2 locked until all 4 are answered', () => {
+    render(<LearningView initialTopicId="cd-basics" storageScope="skip-guard-learner" />);
+
+    expect(screen.getByRole('button', { name: /Step 2: Apply/i })).toBeDisabled();
+
+    // Skip all 4 Quick Checks and click Finish Story Cards
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Finish Story Cards 🎉/i }));
+
+    // Bridge must NOT appear; user is guided back to Chapter 1 with gentle notice
+    expect(screen.queryByTestId('bridge-to-practice')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 4, name: /The Money Time Capsule/i })).toBeInTheDocument();
+    expect(screen.getByTestId('quick-check-notice')).toHaveTextContent(
+      /Answer this Quick Check first so we know you've got it! \(4 remaining\)/i
+    );
+
+    // Answer Chapter 1, skip Chapter 2, answer Chapters 3 and 4 -> Finish jumps to Chapter 2
+    fireEvent.click(screen.getByRole('button', { name: /Nope — your APY stays locked!/i }));
+    expect(screen.queryByTestId('quick-check-notice')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i })); // Chapter 2 (skipped)
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i })); // Chapter 3
+    fireEvent.click(screen.getByRole('button', { name: /No — keep emergency cash liquid!/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i })); // Chapter 4
+    fireEvent.click(screen.getByRole('button', { name: /Up to \$250,000/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Finish Story Cards 🎉/i }));
+
+    expect(screen.queryByTestId('bridge-to-practice')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 4, name: /Lump Sum, Steady Growth/i })).toBeInTheDocument();
+    expect(screen.getByTestId('quick-check-notice')).toHaveTextContent(
+      /Answer this Quick Check first so we know you've got it! \(1 remaining\)/i
+    );
+    expect(screen.getByRole('button', { name: /Step 2: Apply/i })).toBeDisabled();
+  });
+
+  it('transitions to Stage 2 Bridge to Practice with $12.33 CD math after all 4 Quick Checks and awards +50 Aura', () => {
     const storageEventSpy = vi.fn();
     window.addEventListener('storage', storageEventSpy);
 
     try {
       render(<LearningView initialTopicId="cd-basics" storageScope="bridge-learner" />);
 
-      // Bridge is not visible before finishing the 4 micro-cards
+      // Bridge is not visible before finishing the 4 story chapters
       expect(screen.queryByTestId('bridge-to-practice')).not.toBeInTheDocument();
 
-      // Advance through all 4 micro-cards
-      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
-      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
-      fireEvent.click(screen.getByRole('button', { name: /Next Card →/i }));
-      fireEvent.click(screen.getByRole('button', { name: /Finish Lesson 🎉/i }));
+      // Complete all 4 story chapters and their Quick Checks
+      fireEvent.click(screen.getByRole('button', { name: /Nope — your APY stays locked!/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Usually no — it is one lump sum/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+      fireEvent.click(screen.getByRole('button', { name: /No — keep emergency cash liquid!/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Up to \$250,000/i }));
 
-      // Bridge to Practice panel appears
+      // Step 2 unlocks automatically once all 4 Quick Checks are answered
+      expect(screen.getByRole('button', { name: /Step 2: Apply/i })).not.toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: /Finish Story Cards 🎉/i }));
+
+      // Stage 2 Bridge to Practice renders cleanly on its own stage (Story card is hidden)
       const bridge = screen.getByTestId('bridge-to-practice');
       expect(bridge).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Next Chapter →/i })).not.toBeInTheDocument();
       expect(bridge).toHaveTextContent(/Bridge to Practice/i);
       expect(bridge).toHaveTextContent(/\+50 Aura/i);
+      expect(bridge).not.toHaveTextContent(/\$12\.50/);
 
-      // Wrong answer gives instant feedback without awarding Aura
+      // Wrong answer gives instant feedback without awarding Aura beyond the 4 cards (+100)
       fireEvent.click(screen.getByRole('button', { name: /~\$50\.00 \(the full 12-month yield\)/i }));
-      expect(loadAuraState('bridge-learner').points).toBe(0);
+      expect(loadAuraState('bridge-learner').points).toBe(100);
       expect(bridge).toHaveTextContent(/↺ Try other/i);
 
-      // Correct answer awards +50 Aura once and shows Take the Quiz CTA
-      fireEvent.click(screen.getByRole('button', { name: /~\$12\.50 \(90 days of interest/i }));
-      expect(loadAuraState('bridge-learner').points).toBe(50);
+      // Correct answer ($12.33 matching 90/365 × 5% × $1,000) awards +50 Aura once and shows Take Mastery Quiz CTA
+      fireEvent.click(screen.getByRole('button', { name: /~\$12\.33 \(90 days of interest/i }));
+      expect(loadAuraState('bridge-learner').points).toBe(150);
       expect(loadAuraState('bridge-learner').learningAwards?.['bridge:cd-basics']).toBe(50);
-      expect(storageEventSpy).toHaveBeenCalledTimes(1);
+      expect(storageEventSpy).toHaveBeenCalledTimes(5);
 
-      const continueBtn = screen.getByRole('button', { name: /Awesome! Take the Quiz →/i });
+      const continueBtn = screen.getByRole('button', { name: /Take Mastery Quiz →/i });
       fireEvent.click(continueBtn);
 
       expect(screen.queryByTestId('bridge-to-practice')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Take Mastery Quiz ↓/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 3, name: /Knowledge Check Quiz/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Submit Quiz/i })).toBeInTheDocument();
     } finally {
       window.removeEventListener('storage', storageEventSpy);
     }
+  });
+
+  it('displays an itemized Aura breakdown matching the exact before/after balance delta on quiz pass and retake', () => {
+    render(<LearningView initialTopicId="cd-basics" storageScope="breakdown-learner" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+
+    // Pass CDs quiz at 100% -> Base (+150) + Daily Quest (+350) + Weekly Quest (+500) + Zero Lookahead Badge (+1000) = +2,000 Aura
+    fireEvent.click(screen.getByLabelText(/A time deposit account that holds a fixed sum/i));
+    fireEvent.click(screen.getByLabelText(/Deposits are insured up to \$250,000 per depositor/i));
+    fireEvent.click(screen.getByLabelText(/The depositor is assessed an early withdrawal penalty/i));
+    fireEvent.click(screen.getByLabelText(/A sharp increase in prevailing market interest rates/i));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+
+    const breakdown = screen.getByTestId('quiz-aura-breakdown');
+    expect(breakdown).toHaveTextContent(/Base Quiz Mastery/i);
+    expect(breakdown).toHaveTextContent(/\+150 Aura/i);
+    expect(breakdown).toHaveTextContent(/Quest Unlocked \("Ace a Financial Quiz"\)/i);
+    expect(breakdown).toHaveTextContent(/\+350 Aura/i);
+    expect(breakdown).toHaveTextContent(/Quest Unlocked \("Weekly Mastery Challenge"\)/i);
+    expect(breakdown).toHaveTextContent(/\+500 Aura/i);
+    expect(breakdown).toHaveTextContent(/Badge Unlocked \("Zero Lookahead Oracle"\)/i);
+    expect(breakdown).toHaveTextContent(/\+1,000 Aura/i);
+    expect(breakdown).toHaveTextContent(/Balance: 0 → 2,000 Aura/i);
+    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+2,000 Aura');
+    expect(loadAuraState('breakdown-learner').points).toBe(2000);
+
+    // Retaking and passing the same quiz reports +0 Aura cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Retry Quiz/i }));
+    fireEvent.click(screen.getByLabelText(/A time deposit account that holds a fixed sum/i));
+    fireEvent.click(screen.getByLabelText(/Deposits are insured up to \$250,000 per depositor/i));
+    fireEvent.click(screen.getByLabelText(/The depositor is assessed an early withdrawal penalty/i));
+    fireEvent.click(screen.getByLabelText(/A sharp increase in prevailing market interest rates/i));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+
+    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+0 Aura');
+    expect(loadAuraState('breakdown-learner').points).toBe(2000);
+  });
+
+  it('includes streak multiplier and Infinite Aura Mogul bonus in the itemized quiz Aura breakdown', () => {
+    const base = loadAuraState('mogul-quiz-learner');
+    saveAuraState(
+      {
+        ...base,
+        points: 9600,
+        streakDays: 7,
+        multiplier: 1.5,
+      },
+      'mogul-quiz-learner'
+    );
+
+    render(<LearningView initialTopicId="hysa-basics" storageScope="mogul-quiz-learner" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+
+    fireEvent.click(screen.getByLabelText(/predominantly offered by online institutions/i));
+    fireEvent.click(screen.getByLabelText(/The interest rate is variable/i));
+    fireEvent.click(screen.getByLabelText(/combines high liquidity and capital preservation/i));
+    fireEvent.click(screen.getByLabelText(/Purchasing power decreases/i));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+
+    // Expected: Base (+150) + Quest Quiz (350 base + 175 mult) + Weekly (500 base + 250 mult) + Zero Lookahead (+1000) + Infinite Aura Mogul (+2500) = +4,925
+    const after = loadAuraState('mogul-quiz-learner');
+    expect(after.points - 9600).toBe(4925);
+
+    const breakdown = screen.getByTestId('quiz-aura-breakdown');
+    expect(breakdown).toHaveTextContent(/Streak Multiplier Bonus \(1\.5×\)/i);
+    expect(breakdown).toHaveTextContent(/\+425 Aura/i);
+    expect(breakdown).toHaveTextContent(/Badge Unlocked \("Infinite Aura Mogul"\)/i);
+    expect(breakdown).toHaveTextContent(/\+2,500 Aura/i);
+    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+4,925 Aura');
+  });
+
+  it('plays story sound effects and preserves Story progress when switching to Quiz and back', () => {
+    const flipSpy = vi.spyOn(soundFx, 'playMysteryCardFlip');
+    const coinSpy = vi.spyOn(soundFx, 'playCoinPing');
+
+    render(<LearningView initialTopicId="cd-basics" storageScope="stage-switch-learner" />);
+
+    // Answer Chapter 1 Quick Check and advance to Chapter 2
+    fireEvent.click(screen.getByRole('button', { name: /Nope — your APY stays locked!/i }));
+    expect(coinSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Next Chapter →/i }));
+    expect(flipSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('heading', { level: 4, name: /Lump Sum, Steady Growth/i })).toBeInTheDocument();
+
+    // Switch to Step 3: Quiz, then return to Step 1: Story
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+    expect(screen.queryByRole('heading', { level: 4, name: /Lump Sum, Steady Growth/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Step 1: Story/i }));
+    expect(screen.getByRole('heading', { level: 4, name: /Lump Sum, Steady Growth/i })).toBeInTheDocument();
+    expect(screen.getByText(/1\/4 Checks Done/i)).toBeInTheDocument();
   });
 });

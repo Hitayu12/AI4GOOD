@@ -84,7 +84,14 @@ const PREDICTION_OPTIONS = [
   },
 ];
 
-type ReplayWallet = { cashCents: number; positions: Position[]; transactions: Transaction[] };
+type ReplayWallet = {
+  cashCents: number;
+  positions: Position[];
+  transactions: Transaction[];
+  predictions?: number;
+  correctPredictions?: number;
+  streak?: number;
+};
 type SavedReplay = {
   simulations: Simulation[];
   activeSimulationId: string;
@@ -103,7 +110,10 @@ function isSavedReplay(value: unknown): value is SavedReplay {
       && typeof sim.current_session === 'string' && typeof sim.start_session === 'string' && typeof sim.end_session === 'string')
     && value.simulations.some((sim) => sim.id === value.activeSimulationId)
     && isRecord(value.wallets) && Object.values(value.wallets).every((wallet) => isRecord(wallet)
-      && typeof wallet.cashCents === 'number' && Array.isArray(wallet.positions) && Array.isArray(wallet.transactions))
+      && typeof wallet.cashCents === 'number' && Array.isArray(wallet.positions) && Array.isArray(wallet.transactions)
+      && (wallet.predictions === undefined || typeof wallet.predictions === 'number')
+      && (wallet.correctPredictions === undefined || typeof wallet.correctPredictions === 'number')
+      && (wallet.streak === undefined || typeof wallet.streak === 'number'))
     && (value.predictions === undefined || typeof value.predictions === 'number')
     && (value.correctPredictions === undefined || typeof value.correctPredictions === 'number')
     && (value.streak === undefined || typeof value.streak === 'number');
@@ -611,6 +621,8 @@ export function SimulationView({
     [activeDataset, activeSimulation.start_session, activeSimulation.end_session]
   );
   const historicalEnd = activeDataset.session_dates[activeDataset.session_dates.length - 1];
+  const hasSimulatedExtension = Boolean(historicalEnd && activeSimulation.end_session > historicalEnd);
+  const isCurrentlyInSimulatedExtension = Boolean(historicalEnd && activeSimulation.current_session > historicalEnd);
 
   const visibleMarketData: MarketDataBar[] = filterVisibleMarketData(
     selectedSymbol,
@@ -623,9 +635,12 @@ export function SimulationView({
   const [prediction, setPrediction] = useState<-1 | 0 | 1>();
   const [predictionResult, setPredictionResult] = useState('');
   const [predictionOutcome, setPredictionOutcome] = useState<PredictionOutcome>(null);
-  const [predictions, setPredictions] = useState(() => saved?.predictions ?? 0);
-  const [correctPredictions, setCorrectPredictions] = useState(() => saved?.correctPredictions ?? 0);
-  const [streak, setStreak] = useState(() => saved?.streak ?? 0);
+  const initialWallet = saved?.wallets[activeSimulationId];
+  const [predictions, setPredictions] = useState(() => initialWallet?.predictions ?? saved?.predictions ?? 0);
+  const [correctPredictions, setCorrectPredictions] = useState(
+    () => initialWallet?.correctPredictions ?? saved?.correctPredictions ?? 0
+  );
+  const [streak, setStreak] = useState(() => initialWallet?.streak ?? saved?.streak ?? 0);
   const [dayHoldingDelta, setDayHoldingDelta] = useState<number | null>(null);
 
   useEffect(() => {
@@ -654,16 +669,20 @@ export function SimulationView({
   );
 
   useEffect(() => {
-    wallets.current[activeSimulationId] = { cashCents, positions, transactions };
+    wallets.current[activeSimulationId] = {
+      cashCents,
+      positions,
+      transactions,
+      predictions,
+      correctPredictions,
+      streak,
+    };
     if (storageKey) {
       writePractice(storageKey, {
         simulations,
         activeSimulationId,
         selectedSymbol,
         wallets: wallets.current,
-        predictions,
-        correctPredictions,
-        streak,
       });
     }
   }, [activeSimulationId, cashCents, correctPredictions, positions, predictions, selectedSymbol, simulations, storageKey, streak, transactions]);
@@ -707,6 +726,9 @@ export function SimulationView({
       setCashCents(wallet?.cashCents ?? chosen.initial_cash);
       setPositions(wallet?.positions ?? []);
       setTransactions(wallet?.transactions ?? []);
+      setPredictions(wallet?.predictions ?? 0);
+      setCorrectPredictions(wallet?.correctPredictions ?? 0);
+      setStreak(wallet?.streak ?? 0);
       resetArcadeFeedback();
       setTradeValidationError(null);
       setTradeSuccessNotice(null);
@@ -883,6 +905,9 @@ export function SimulationView({
       setCashCents(updated.initial_cash);
       setPositions([]);
       setTransactions([]);
+      setPredictions(0);
+      setCorrectPredictions(0);
+      setStreak(0);
       resetArcadeFeedback();
       setTradeValidationError(null);
       setTradeSuccessNotice('Reset simulation to Day 1 with fresh virtual cash!');
@@ -934,6 +959,9 @@ export function SimulationView({
       setCashCents(initialCashCents);
       setPositions([]);
       setTransactions([]);
+      setPredictions(0);
+      setCorrectPredictions(0);
+      setStreak(0);
       resetArcadeFeedback();
       setTradeValidationError(null);
       setTradeSuccessNotice(null);
@@ -1400,10 +1428,10 @@ export function SimulationView({
           </div>
         </div>
 
-        {activeSimulation.end_session > historicalEnd && (
-          <p className="text-[11px] font-semibold text-[#5637ca]">
-            {activeSimulation.current_session > historicalEnd
-              ? '✨ Practice mode: prices after Jan 8 are simulated.'
+        {hasSimulatedExtension && (
+          <p data-testid="simulated-extension-notice" className="text-[11px] font-semibold text-[#5637ca]">
+            {isCurrentlyInSimulatedExtension
+              ? `✨ Practice mode: prices after ${historicalEnd} are simulated.`
               : `✨ Extended calendar: prices after ${historicalEnd} are simulated for extra practice.`}
           </p>
         )}
@@ -2108,7 +2136,9 @@ export function SimulationView({
                 </div>
               ) : (
                 <div className="text-[11px] font-bold text-[#285137] bg-[#e3f3d9] border border-[#b8dfa4] p-2.5 rounded-xl">
-                  All calendar sessions in this historical dataset have been unlocked.
+                  {hasSimulatedExtension
+                    ? 'All calendar sessions in this run (historical + simulated extension) have been unlocked.'
+                    : 'All calendar sessions in this historical dataset have been unlocked.'}
                 </div>
               )}
             </div>
@@ -2168,6 +2198,13 @@ export function SimulationView({
                     >
                       Synthetic Fixture / Demo Data
                     </span>
+                  ) : hasSimulatedExtension ? (
+                    <span
+                      data-testid="dataset-type-badge"
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffe9da] text-[#7b402a]"
+                    >
+                      Historical + Simulated Extension (No Corporate Actions)
+                    </span>
                   ) : (
                     <span
                       data-testid="dataset-type-badge"
@@ -2208,6 +2245,14 @@ export function SimulationView({
                   This simulation executes against unadjusted daily OHLCV prices. Corporate actions, including
                   dividends and stock splits, margin borrowing, short selling, and options execution are strictly
                   excluded in this MVP educational release.
+                  {hasSimulatedExtension && (
+                    <>
+                      {' '}
+                      <strong className="text-[#7b402a]">Simulated Extension Active:</strong>{' '}
+                      Sessions after {historicalEnd} (through {activeSimulation.end_session}) use
+                      deterministically generated simulated prices rather than real historical market data.
+                    </>
+                  )}
                 </div>
               </div>
             </Card>

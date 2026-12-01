@@ -455,4 +455,66 @@ describe('SimulationView Component', () => {
     render(<SimulationView storageScope={scope} />);
     expect(screen.getByText(/\/1 won/i)).toBeInTheDocument();
   });
+
+  // Additional Test 17: Extending by +30 days updates dataset provenance badge and disclosure
+  it('17. updates dataset provenance badge and disclosure when extending calendar by +30 days', async () => {
+    const service = new SimulationService();
+    render(<SimulationView service={service} />);
+
+    expect(screen.getByTestId('dataset-type-badge')).toHaveTextContent(
+      /Verified Real Historical Data \(No Corporate Actions\)/i
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /\+30 Days/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dataset-type-badge')).toHaveTextContent(
+        /Historical \+ Simulated Extension \(No Corporate Actions\)/i
+      );
+    });
+
+    expect(screen.getByTestId('simulated-extension-notice')).toHaveTextContent(/prices after 2024-01-08 are simulated/i);
+    expect(screen.getByTestId('limitation-disclosure')).toHaveTextContent(/Simulated Extension Active/i);
+  });
+
+  // Additional Test 18: Starting a new simulation or resetting resets prediction streak/score
+  it('18. resets prediction streak and score when creating a new simulation or resetting a run', async () => {
+    localStorage.clear();
+    const scope = 'test-prediction-reset';
+    const service = new SimulationService();
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    // Make a prediction and advance so predictions becomes 1
+    fireEvent.click(screen.getByRole('button', { name: /Higher/i }));
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/\/1 won/i)).toBeInTheDocument();
+    });
+
+    // Create a new simulation run — prediction score/streak should reset (0 predictions, badge hidden)
+    fireEvent.click(screen.getByTestId('toggle-create-sim-btn'));
+    fireEvent.click(screen.getByTestId('submit-create-sim-btn'));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/\d+\/\d+ won/i)).toBeNull();
+      expect(screen.queryByText(/streak/i)).toBeNull();
+    });
+
+    // Make a prediction in the new run — should start at /1 won (not carry over /2 won)
+    fireEvent.click(screen.getByRole('button', { name: /Higher/i }));
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/\/1 won/i)).toBeInTheDocument();
+    });
+
+    // Reset the run — score/streak should reset again
+    fireEvent.click(screen.getByRole('button', { name: /Reset Run/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/\d+\/\d+ won/i)).toBeNull();
+      expect(screen.queryByText(/streak/i)).toBeNull();
+    });
+  });
 });

@@ -1,8 +1,11 @@
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
 import CalculatorView from './CalculatorView';
 
 describe('CalculatorView Component', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
   it('renders default inputs and displays initial calculation', () => {
     render(<CalculatorView />);
 
@@ -157,5 +160,74 @@ describe('CalculatorView Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /Show All \(60\)/i }));
     expect(screen.getByText(/Showing months 1–60 of 60/i)).toBeInTheDocument();
     expect(tbody?.querySelectorAll('tr')).toHaveLength(60);
+  });
+
+  it('labels negative total growth as Projected Loss instead of Free Growth', () => {
+    render(<CalculatorView />);
+
+    // Default positive growth shows Free Growth
+    expect(screen.getByText('Free Growth')).toBeInTheDocument();
+    expect(screen.queryByText('Projected Loss')).not.toBeInTheDocument();
+
+    // Switch to investment mode and enter a negative return
+    fireEvent.click(screen.getByRole('tab', { name: /Investment Growth/i }));
+    fireEvent.change(screen.getByLabelText(/Starting Principal/i), { target: { value: '1000' } });
+    fireEvent.change(screen.getByLabelText(/Monthly Contribution/i), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText(/Projected Annual Return/i), { target: { value: '-10' } });
+    fireEvent.change(screen.getByLabelText(/Investment Horizon/i), { target: { value: '12' } });
+
+    expect(screen.getByText('Projected Loss')).toBeInTheDocument();
+    expect(screen.queryByText('Free Growth')).not.toBeInTheDocument();
+    expect(screen.getByText('-$100.00')).toBeInTheDocument();
+  });
+
+  it('persists calculator inputs across unmount and remount, while honoring preset', () => {
+    const { unmount } = render(<CalculatorView storageScope="tester" />);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Investment Growth/i }));
+    fireEvent.change(screen.getByLabelText(/Starting Principal/i), { target: { value: '2500' } });
+    fireEvent.change(screen.getByLabelText(/Monthly Contribution/i), { target: { value: '250' } });
+    fireEvent.change(screen.getByLabelText(/Projected Annual Return/i), { target: { value: '9.5' } });
+    fireEvent.change(screen.getByLabelText(/Investment Horizon/i), { target: { value: '48' } });
+    fireEvent.click(screen.getByRole('button', { name: /Target goal \$25k/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Adjust for Inflation/i }));
+
+    unmount();
+
+    // Remounting without preset restores persisted inputs
+    const remounted = render(<CalculatorView storageScope="tester" />);
+    expect(screen.getByRole('tab', { name: /Investment Growth/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText(/Starting Principal/i)).toHaveValue(2500);
+    expect(screen.getByLabelText(/Monthly Contribution/i)).toHaveValue(250);
+    expect(screen.getByLabelText(/Projected Annual Return/i)).toHaveValue(9.5);
+    expect(screen.getByLabelText(/Investment Horizon/i)).toHaveValue(48);
+    expect(screen.getByText(/Target Goal: \$25,000.00/i)).toBeInTheDocument();
+    expect(screen.getByText(/Real Purchasing Power/i)).toBeInTheDocument();
+    remounted.unmount();
+
+    // Mounting with preset honors preset over stored values
+    render(
+      <CalculatorView
+        storageScope="tester"
+        preset={{
+          startingAmount: 500,
+          monthlyContribution: 50,
+          annualRatePercent: 7,
+          horizonMonths: 24,
+        }}
+      />
+    );
+    expect(screen.getByLabelText(/Starting Principal/i)).toHaveValue(500);
+    expect(screen.getByLabelText(/Monthly Contribution/i)).toHaveValue(50);
+    expect(screen.getByLabelText(/Projected Annual Return/i)).toHaveValue(7);
+    expect(screen.getByLabelText(/Investment Horizon/i)).toHaveValue(24);
+  });
+
+  it('wraps header controls so the Guide button does not overflow narrow screens', () => {
+    render(<CalculatorView />);
+    const guideBtn = screen.getByRole('button', { name: /What is Calculators Tab\?/i });
+    const header = guideBtn.closest('header');
+    expect(header).toHaveClass('flex-wrap');
+    expect(guideBtn).toHaveClass('shrink-0');
   });
 });

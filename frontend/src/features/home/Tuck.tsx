@@ -1,8 +1,10 @@
 import tuck from './tuck-mascot.png';
 import { practiceWeek } from './dailyPractice';
 
-export function Tuck({ className }: { className?: string }) {
-  return <img className={className} src={tuck} width={480} height={439} alt="" aria-hidden="true" />;
+export type TuckMood = 'idle' | 'perk' | 'hint' | 'observe' | 'celebrate' | 'encourage';
+
+export function Tuck({ className, mood }: { className?: string; mood?: TuckMood }) {
+  return <img className={className} data-mood={mood} src={tuck} width={480} height={439} alt="" aria-hidden="true" />;
 }
 
 export function PracticeWeek({ day, awards }: { day: number; awards?: Record<string, number> }) {

@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { TabOverviewModal } from '../../components/common/TabOverviewModal';
 import { questTracker } from '../gamification/questTrackerService';
+import { isRecord, learnerStorageKey, readPractice, writePractice } from '../practiceStorage';
 import { Tuck } from '../home/Tuck';
 import paydayCover from '../home/payday-cover.jpg';
 import '../home/campaign.css';
@@ -143,6 +144,32 @@ const LAB_SCENARIOS: LabScenario[] = [
 
 function fieldNumber(value: string): number {
   return value.trim() === '' ? Number.NaN : Number(value);
+}
+
+type StoredCalculatorInputs = {
+  mode: CalculatorMode;
+  startingAmountStr: string;
+  monthlyContributionStr: string;
+  annualRateStr: string;
+  horizonStr: string;
+  targetGoalBalanceStr: string;
+  adjustInflation: boolean;
+  extraMonthly: number;
+};
+
+function isStoredCalculatorInputs(value: unknown): value is StoredCalculatorInputs {
+  return (
+    isRecord(value) &&
+    (value.mode === 'savings' || value.mode === 'investment') &&
+    typeof value.startingAmountStr === 'string' &&
+    typeof value.monthlyContributionStr === 'string' &&
+    typeof value.annualRateStr === 'string' &&
+    typeof value.horizonStr === 'string' &&
+    typeof value.targetGoalBalanceStr === 'string' &&
+    typeof value.adjustInflation === 'boolean' &&
+    typeof value.extraMonthly === 'number' &&
+    Number.isFinite(value.extraMonthly)
+  );
 }
 
 function getTuckSpeech(
@@ -342,33 +369,68 @@ export function CalculatorView({
 }) {
   const baseId = useId().replace(/:/g, '');
   const liveAnnounceId = `${baseId}-live-output`;
+  const inputsStorageKey = learnerStorageKey('calculator_inputs', storageScope);
+  const [savedInputs] = useState<StoredCalculatorInputs | undefined>(() =>
+    preset ? undefined : readPractice(inputsStorageKey, isStoredCalculatorInputs)
+  );
 
   const [mode, setMode] = useState<CalculatorMode>(() => {
     if (preset) return 'investment';
-    return 'savings';
+    return savedInputs?.mode ?? 'savings';
   });
 
   const [startingAmountStr, setStartingAmountStr] = useState<string>(
-    preset ? String(preset.startingAmount) : '1000'
+    preset ? String(preset.startingAmount) : (savedInputs?.startingAmountStr ?? '1000')
   );
   const [monthlyContributionStr, setMonthlyContributionStr] = useState<string>(
-    preset ? String(preset.monthlyContribution) : '100'
+    preset ? String(preset.monthlyContribution) : (savedInputs?.monthlyContributionStr ?? '100')
   );
   const [annualRateStr, setAnnualRateStr] = useState<string>(() => {
     if (preset) return String(preset.annualRatePercent);
-    return '4.5';
+    return savedInputs?.annualRateStr ?? '4.5';
   });
   const [horizonStr, setHorizonStr] = useState<string>(
-    preset ? String(preset.horizonMonths) : '12'
+    preset ? String(preset.horizonMonths) : (savedInputs?.horizonStr ?? '12')
   );
 
-  const [extraMonthly, setExtraMonthly] = useState<number>(0);
-  const [targetGoalBalanceStr, setTargetGoalBalanceStr] = useState<string>('10000');
-  const [adjustInflation, setAdjustInflation] = useState<boolean>(false);
+  const [extraMonthly, setExtraMonthly] = useState<number>(
+    preset ? 0 : (savedInputs?.extraMonthly ?? 0)
+  );
+  const [targetGoalBalanceStr, setTargetGoalBalanceStr] = useState<string>(
+    preset ? '10000' : (savedInputs?.targetGoalBalanceStr ?? '10000')
+  );
+  const [adjustInflation, setAdjustInflation] = useState<boolean>(
+    preset ? false : (savedInputs?.adjustInflation ?? false)
+  );
   const [showTable, setShowTable] = useState<boolean>(false);
   const [tablePage, setTablePage] = useState<number>(0);
   const [showAllTableRows, setShowAllTableRows] = useState<boolean>(false);
   const [isOverviewOpen, setIsOverviewOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (preset) return;
+    writePractice(inputsStorageKey, {
+      mode,
+      startingAmountStr,
+      monthlyContributionStr,
+      annualRateStr,
+      horizonStr,
+      targetGoalBalanceStr,
+      adjustInflation,
+      extraMonthly,
+    } satisfies StoredCalculatorInputs);
+  }, [
+    preset,
+    inputsStorageKey,
+    mode,
+    startingAmountStr,
+    monthlyContributionStr,
+    annualRateStr,
+    horizonStr,
+    targetGoalBalanceStr,
+    adjustInflation,
+    extraMonthly,
+  ]);
 
   const startingAmount = fieldNumber(startingAmountStr);
   const monthlyContribution = fieldNumber(monthlyContributionStr);
@@ -487,8 +549,8 @@ export function CalculatorView({
       />
 
       {/* 1. Header matching Mission Map */}
-      <header className="fw-section-heading">
-        <div>
+      <header className="fw-section-heading flex-wrap">
+        <div className="min-w-0">
           <p className="fw-kicker">Wealth growth simulator</p>
           <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-[#17122e]">
             {mode === 'savings'
@@ -496,9 +558,9 @@ export function CalculatorView({
               : 'Investment Growth Calculator'}
           </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           <div
-            className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#f3effa]"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#f3effa] max-w-full"
             role="tablist"
             aria-label="Calculator Mode"
           >
@@ -536,7 +598,7 @@ export function CalculatorView({
             type="button"
             onClick={() => setIsOverviewOpen(true)}
             aria-label="What is Calculators Tab?"
-            className="fw-quiet text-xs"
+            className="fw-quiet text-xs shrink-0"
           >
             💡 Guide
           </button>
@@ -572,8 +634,8 @@ export function CalculatorView({
 
       {/* 3. Goal Presets Grid matching Mission Map */}
       <section aria-label="Pick a money goal" className="space-y-3">
-        <header className="fw-section-heading">
-          <div>
+        <header className="fw-section-heading flex-wrap">
+          <div className="min-w-0">
             <p className="fw-kicker">Goal presets</p>
             <h2 className="text-xl font-black text-[#222038]">Pick a Goal Card (Tap to Load)</h2>
           </div>
@@ -801,7 +863,7 @@ export function CalculatorView({
                     <dd>{result.formattedTotalContributions}</dd>
                   </div>
                   <div>
-                    <dt>Free Growth</dt>
+                    <dt>{result.totalGrowth < 0 ? 'Projected Loss' : 'Free Growth'}</dt>
                     <dd className={result.totalGrowth >= 0 ? 'text-[#285137]' : 'text-[#7b402a]'}>
                       {result.formattedTotalGrowth}
                     </dd>
