@@ -4,6 +4,7 @@ import { TradingView, TradeReplay } from './TradingView';
 import { TradingService } from './tradingService';
 import { INITIAL_SIMULATION_FIXTURE } from '../simulation/simulationFixtures';
 import { MarketDataBar, Position } from './tradingTypes';
+import * as yahooFinanceService from './yahooFinanceService';
 
 describe('TradingView Component — Paper Trading Interface', () => {
   // Test 1: Renders order entry form, cash balance, and positions
@@ -464,5 +465,72 @@ describe('TradingView Component — Paper Trading Interface', () => {
     const resetSim = await service.getSimulation(INITIAL_SIMULATION_FIXTURE.id);
     expect(resetSim.current_session).toBe('2024-01-02');
     expect(resetSim.version).toBe(1);
+  });
+
+  // Test 15: Switching to a pricier symbol in buy mode validates cash sufficiency immediately
+  it('15. validates cash sufficiency immediately when switching to a pricier symbol in buy mode', () => {
+    // AAPL close on 2024-01-02 is $184.53; MSFT close on 2024-01-02 is $367.94
+    render(<TradingView initialCash={250} />);
+
+    // 1 share of AAPL ($184.53 <= $250.00) -> no validation error
+    expect(screen.queryByTestId('order-validation-error')).toBeNull();
+
+    // Switch symbol to MSFT ($367.94 > $250.00) -> immediate insufficient cash error
+    fireEvent.change(screen.getByTestId('symbol-select'), { target: { value: 'MSFT' } });
+    const errorEl = screen.getByTestId('order-validation-error');
+    expect(errorEl).toBeInTheDocument();
+    expect(errorEl).toHaveTextContent(/Insufficient cash/i);
+    expect(screen.getByTestId('submit-order-btn')).toBeDisabled();
+
+    // Switching back to AAPL clears the error
+    fireEvent.change(screen.getByTestId('symbol-select'), { target: { value: 'AAPL' } });
+    expect(screen.queryByTestId('order-validation-error')).toBeNull();
+    expect(screen.getByTestId('submit-order-btn')).not.toBeDisabled();
+  });
+
+  // Test 16: Live Yahoo mode rounds fillPrice once before computing cash deducted, receipt, and transaction gross_amount
+  it('16. rounds Live Yahoo fillPrice once so cash deducted, transaction, and receipt never differ by 1 cent', async () => {
+    const quoteSpy = vi.spyOn(yahooFinanceService, 'fetchAllLiveQuotes').mockResolvedValue({
+      AAPL: {
+        symbol: 'AAPL',
+        name: 'Apple Inc.',
+        price: 184.534,
+        previousClose: 184.0,
+        change: 0.53,
+        changePercent: 0.29,
+        dayHigh: 185.0,
+        dayLow: 183.0,
+        volume: 1000000,
+        timestamp: '2026-01-02T15:00:00Z',
+        isMarketOpen: true,
+        bid: 184.5,
+        ask: 184.56,
+        source: 'yahoo-live',
+      },
+    });
+
+    try {
+      render(<TradingView initialCash={10_000} />);
+
+      fireEvent.click(screen.getByRole('button', { name: /Quote-based paper trading/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/Yahoo Finance quote/i)).toBeInTheDocument();
+      });
+
+      fireEvent.change(screen.getByTestId('quantity-input'), { target: { value: '10' } });
+      fireEvent.click(screen.getByTestId('submit-order-btn'));
+
+      // 184.534 rounds once to 184.53 -> 10 * 184.53 = $1,845.30 (NOT $1,845.34!)
+      expect(screen.getByTestId('cash-balance')).toHaveTextContent('$8,154.70');
+      expect(screen.getByTestId('trade-confirmation-modal')).toHaveTextContent('$1,845.30');
+
+      fireEvent.click(screen.getByRole('button', { name: /Close trade confirmation/i }));
+      fireEvent.click(screen.getByTestId('tab-transactions'));
+      const txTable = screen.getByTestId('transactions-table');
+      expect(txTable).toHaveTextContent('$184.53');
+      expect(txTable).toHaveTextContent('$1,845.30');
+    } finally {
+      quoteSpy.mockRestore();
+    }
   });
 });

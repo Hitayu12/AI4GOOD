@@ -23,6 +23,7 @@ import {
   filterVisibleMarketData,
   generateTradingDays,
   getReplaySessionDates,
+  getSimulationDataset,
   INITIAL_SIMULATION_FIXTURE,
 } from './simulationFixtures';
 
@@ -70,7 +71,7 @@ export class SimulationService {
    * GET /api/v1/instruments?dataset_id=...
    */
   public async getInstruments(datasetId: string = FIXTURE_DATASET_ID): Promise<Instrument[]> {
-    const list = FIXTURE_INSTRUMENTS[datasetId];
+    const list = FIXTURE_INSTRUMENTS[datasetId] ?? (getSimulationDataset(datasetId) ? FIXTURE_INSTRUMENTS[FIXTURE_DATASET_ID] : undefined);
     if (!list) {
       throw new ApiError(404, 'dataset_not_found', `Dataset '${datasetId}' not found.`);
     }
@@ -82,7 +83,7 @@ export class SimulationService {
    * {dataset_id, start_session, end_session, initial_cash} -> Simulation (201)
    */
   public async createSimulation(params: CreateSimulationRequest): Promise<SimulationWithStatus> {
-    const dataset = FIXTURE_DATASETS.find((d) => d.id === params.dataset_id);
+    const dataset = getSimulationDataset(params.dataset_id);
     if (!dataset) {
       throw new ApiError(422, 'invalid_dataset', `Dataset '${params.dataset_id}' is not recognized.`, 'dataset_id');
     }
@@ -174,8 +175,12 @@ export class SimulationService {
    * Synchronous visible market data lookup for UI / cursor views.
    * Strictly adheres to security invariant: NEVER returns bars beyond currentSession.
    */
-  public getMarketDataForCursor(symbol: string, currentSession: string): MarketDataBar[] {
-    return filterVisibleMarketData(symbol, currentSession);
+  public getMarketDataForCursor(
+    symbol: string,
+    currentSession: string,
+    datasetId: string = FIXTURE_DATASET_ID
+  ): MarketDataBar[] {
+    return filterVisibleMarketData(symbol, currentSession, datasetId);
   }
 
   /**
@@ -219,7 +224,7 @@ export class SimulationService {
       );
     }
 
-    const dataset = FIXTURE_DATASETS.find((d) => d.id === sim.dataset_id);
+    const dataset = getSimulationDataset(sim.dataset_id);
     if (!dataset) {
       throw new ApiError(404, 'dataset_not_found', `Dataset '${sim.dataset_id}' not found.`);
     }
@@ -354,7 +359,7 @@ export class SimulationService {
     }
 
     // Use zero-lookahead filter
-    let visibleBars = filterVisibleMarketData(symbol, sim.current_session);
+    let visibleBars = filterVisibleMarketData(symbol, sim.current_session, sim.dataset_id);
 
     if (fromSession) {
       visibleBars = visibleBars.filter((b) => b.session_date >= fromSession);

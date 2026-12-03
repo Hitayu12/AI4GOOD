@@ -62,4 +62,55 @@ describe('RivalLeaderboardModal Component', () => {
     fireEvent.click(closeBtn);
     expect(handleClose).toHaveBeenCalled();
   });
+
+  it('displays deterministic school rivalry standings when a school is selected in profile', () => {
+    localStorage.setItem(
+      'futureworth-profile-v1',
+      JSON.stringify({ nickname: 'Rohan', school: 'rutgers', customSchool: '', stateCode: 'NJ', avatar: 'star', goal: 'mix' })
+    );
+    const state = { ...loadAuraState(), points: 200 };
+    render(<RivalLeaderboardModal isOpen={true} onClose={vi.fn()} auraState={state} />);
+
+    const rivalryBar = screen.getByTestId('school-rivalry-bar');
+    expect(rivalryBar).toHaveTextContent(/Rutgers University is #1 in New Jersey/i);
+  });
+
+  it('persists dueledIds and scopes aura updates by accountId across modal reopens', () => {
+    const accountId = 'user-42';
+    const state = loadAuraState(accountId);
+    const onUpdateAura = vi.fn();
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+
+    const { unmount } = render(
+      <RivalLeaderboardModal
+        isOpen={true}
+        onClose={vi.fn()}
+        auraState={state}
+        onUpdateAura={onUpdateAura}
+        accountId={accountId}
+      />
+    );
+
+    const duelButtons = screen.getAllByText(/⚔️ Duel/i);
+    fireEvent.click(duelButtons[0]);
+
+    expect(localStorage.getItem(`ai4good_rival_duels_v1:${accountId}`)).toContain('"rival-1":true');
+    expect(localStorage.getItem(`ai4good_aura_state_v1:${accountId}`)).not.toBeNull();
+    expect(localStorage.getItem('ai4good_aura_state_v1')).toBeNull();
+    expect(dispatchSpy.mock.calls.some(([event]) => event.type === 'storage')).toBe(true);
+    expect(dispatchSpy.mock.calls.some(([event]) => event.type === 'ai4good:aura-updated')).toBe(true);
+    unmount();
+
+    render(
+      <RivalLeaderboardModal
+        isOpen={true}
+        onClose={vi.fn()}
+        auraState={onUpdateAura.mock.calls[0][0]}
+        onUpdateAura={onUpdateAura}
+        accountId={accountId}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /✓ Dueled/i })).toBeDisabled();
+  });
 });

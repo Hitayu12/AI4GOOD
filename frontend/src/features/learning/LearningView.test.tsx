@@ -488,7 +488,7 @@ describe('LearningView Component', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
 
-    // Pass CDs quiz at 100% -> Base (+150) + Daily Quest (+350) + Weekly Quest (+500) + Badge (+1000) = +2,000 Aura
+    // Pass CDs quiz at 100% -> Base (+150) + 4/4 Combo (+100) + Daily Quest (+350) + Weekly Quest (+500) + Badge (+1000) = +2,100 Aura
     answerQuizQuestions([
       /A time deposit account that holds a fixed sum/i,
       /Deposits are insured up to \$250,000 per depositor/i,
@@ -500,15 +500,20 @@ describe('LearningView Component', () => {
     const breakdown = screen.getByTestId('quiz-aura-breakdown');
     expect(breakdown).toHaveTextContent(/Base Quiz Mastery/i);
     expect(breakdown).toHaveTextContent(/\+150 Aura/i);
+    expect(breakdown).toHaveTextContent(/🔥 Quiz Hot Streak Combo \(4\/4\): \+100 Aura/i);
+    expect(screen.getByTestId('quiz-combo-badge')).toHaveTextContent(
+      /🔥 Quiz Hot Streak Combo \(4\/4\): \+100 Aura/i
+    );
     expect(breakdown).toHaveTextContent(/Quest Unlocked \("Ace a Financial Quiz"\)/i);
     expect(breakdown).toHaveTextContent(/\+350 Aura/i);
     expect(breakdown).toHaveTextContent(/Quest Unlocked \("Weekly Mastery Challenge"\)/i);
     expect(breakdown).toHaveTextContent(/\+500 Aura/i);
     expect(breakdown).toHaveTextContent(/Badge Unlocked \("(?:Zero Lookahead Oracle|Market Mastery Oracle)"\)/i);
     expect(breakdown).toHaveTextContent(/\+1,000 Aura/i);
-    expect(breakdown).toHaveTextContent(/Balance: 0 → 2,000 Aura/i);
-    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+2,000 Aura');
-    expect(loadAuraState('breakdown-learner').points).toBe(2000);
+    expect(breakdown).toHaveTextContent(/Balance: 0 → 2,100 Aura/i);
+    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+2,100 Aura');
+    expect(loadAuraState('breakdown-learner').points).toBe(2100);
+    expect(loadAuraState('breakdown-learner').learningAwards?.['lesson-combo:cd-basics']).toBe(100);
 
     // Retaking and passing the same quiz reports +0 Aura cleanly
     fireEvent.click(screen.getByRole('button', { name: /Retry Quiz/i }));
@@ -521,7 +526,7 @@ describe('LearningView Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
     expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+0 Aura');
-    expect(loadAuraState('breakdown-learner').points).toBe(2000);
+    expect(loadAuraState('breakdown-learner').points).toBe(2100);
   });
 
   it('includes streak multiplier and Infinite Aura Mogul bonus in the itemized quiz Aura breakdown', () => {
@@ -548,16 +553,17 @@ describe('LearningView Component', () => {
     ]);
     fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
 
-    // Expected: Base (+150) + Quest Quiz (350 base + 175 mult) + Weekly (500 base + 250 mult) + Zero Lookahead (+1000) + Infinite Aura Mogul (+2500) = +4,925
+    // Expected: Base (+150) + 4/4 Combo (+100) + Quest Quiz (350 base + 175 mult) + Weekly (500 base + 250 mult) + Zero Lookahead (+1000) + Infinite Aura Mogul (+2500) = +5,025
     const after = loadAuraState('mogul-quiz-learner');
-    expect(after.points - 9600).toBe(4925);
+    expect(after.points - 9600).toBe(5025);
 
     const breakdown = screen.getByTestId('quiz-aura-breakdown');
+    expect(breakdown).toHaveTextContent(/🔥 Quiz Hot Streak Combo \(4\/4\): \+100 Aura/i);
     expect(breakdown).toHaveTextContent(/Streak Multiplier Bonus \(1\.5×\)/i);
     expect(breakdown).toHaveTextContent(/\+425 Aura/i);
     expect(breakdown).toHaveTextContent(/Badge Unlocked \("Infinite Aura Mogul"\)/i);
     expect(breakdown).toHaveTextContent(/\+2,500 Aura/i);
-    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+4,925 Aura');
+    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+5,025 Aura');
   });
 
   it('plays story sound effects and preserves Story progress when switching to Quiz and back', () => {
@@ -581,5 +587,334 @@ describe('LearningView Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /Step 1: Story/i }));
     expect(screen.getByRole('heading', { level: 4, name: /Lump Sum, Steady Growth/i })).toBeInTheDocument();
     expect(screen.getByText(/1\/4 Checks Done/i)).toBeInTheDocument();
+  });
+
+  it('locks Unit 5 Options Primer by default, supports Jump to Stocks and Unlock Early (150 Aura), and auto-unlocks for direct initialTopicId', () => {
+    const chimeSpy = vi.spyOn(soundFx, 'playLevelUpChime');
+    const storageEventSpy = vi.fn();
+    window.addEventListener('storage', storageEventSpy);
+
+    try {
+      const view = render(<LearningView initialTopicId={null} storageScope="boss-gate-learner" />);
+
+      const optionsBtn = screen.getByRole('button', { name: /Options Primer \(Educational Only\)/i });
+      expect(optionsBtn).toHaveAttribute('data-locked', 'true');
+      expect(optionsBtn).toHaveTextContent(/Boss Stage/i);
+
+      // Clicking locked Unit 5 opens the Boss Stage Unlock Card instead of the lesson
+      fireEvent.click(optionsBtn);
+      const unlockCard = screen.getByTestId('boss-stage-unlock-card');
+      expect(unlockCard).toHaveTextContent(
+        /🔒 Boss Stage Locked — Pass Introduction to Stocks or ETFs to unlock Free, OR unlock early for 150 Aura!/i
+      );
+
+      // Clicking Unlock Early with 0 Aura shows notice and stays locked
+      fireEvent.click(screen.getByRole('button', { name: /Unlock Early \(150 Aura\)/i }));
+      expect(screen.getByTestId('boss-unlock-notice')).toHaveTextContent(/need 150 more Aura/i);
+      expect(loadAuraState('boss-gate-learner').points).toBe(0);
+
+      // Clicking Jump to Stocks opens Introduction to Stocks
+      fireEvent.click(screen.getByRole('button', { name: /Jump to Stocks/i }));
+      expect(screen.queryByTestId('boss-stage-unlock-card')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 3, name: /Introduction to Stocks/i })).toBeInTheDocument();
+
+      // Give learner 200 Aura, click locked Unit 5, and unlock early for 150 Aura
+      const base = loadAuraState('boss-gate-learner');
+      saveAuraState({ ...base, points: 200 }, 'boss-gate-learner');
+      fireEvent(window, new Event('storage'));
+      storageEventSpy.mockClear();
+
+      fireEvent.click(screen.getByRole('button', { name: /Options Primer \(Educational Only\)/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Unlock Early \(150 Aura\)/i }));
+
+      const afterUnlock = loadAuraState('boss-gate-learner');
+      expect(afterUnlock.points).toBe(50);
+      expect(afterUnlock.learningAwards?.['unlock-early:options-intro']).toBe(1);
+      expect(chimeSpy).toHaveBeenCalledTimes(1);
+      expect(storageEventSpy).toHaveBeenCalled();
+      expect(screen.queryByTestId('boss-stage-unlock-card')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { level: 3, name: /Options Primer \(Educational Only\)/i })
+      ).toBeInTheDocument();
+
+      // Direct testing via initialTopicId="options-intro" auto-unlocks cleanly
+      view.unmount();
+      render(<LearningView initialTopicId="options-intro" storageScope="direct-options-learner" />);
+      expect(
+        screen.getByRole('heading', { level: 3, name: /Options Primer \(Educational Only\)/i })
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('boss-stage-unlock-card')).not.toBeInTheDocument();
+    } finally {
+      window.removeEventListener('storage', storageEventSpy);
+    }
+  });
+
+  it('unlocks Unit 5 for free when Stocks quiz passes and awards +300 Mastery Crown Chest when all 5 units are mastered', () => {
+    const scope = 'mastery-chest-learner';
+    const progressKey = `fw-practice:v1:quiz-progress:${scope}`;
+    const makeItem = (lesson_id: string, completed: boolean) => ({
+      lesson_id,
+      quiz_version: 1,
+      attempt_count: completed ? 1 : 0,
+      best_score_pct: completed ? '100.00' : '0.00',
+      latest_score_pct: completed ? '100.00' : '0.00',
+      completed,
+    });
+
+    // Seed CDs, HYSAs, ETFs as completed; Stocks + Options still incomplete -> Unit 5 unlocked via ETFs!
+    localStorage.setItem(
+      progressKey,
+      JSON.stringify({
+        'cd-basics': makeItem('cd-basics', true),
+        'hysa-basics': makeItem('hysa-basics', true),
+        'stock-basics': makeItem('stock-basics', false),
+        'etf-basics': makeItem('etf-basics', true),
+        'options-intro': makeItem('options-intro', false),
+      })
+    );
+
+    render(<LearningView initialTopicId={null} storageScope={scope} />);
+
+    // Mastery Chest shows 3 / 5 Units Mastered
+    const chest = screen.getByTestId('mastery-crown-chest');
+    expect(chest).toHaveTextContent(/3 \/ 5 Units Mastered -> \+300 Mastery Chest!/i);
+
+    // Unit 5 is unlocked because ETFs is completed
+    const optionsBtn = screen.getByRole('button', { name: /Options Primer \(Educational Only\)/i });
+    expect(optionsBtn).not.toHaveAttribute('data-locked', 'true');
+
+    // Pass Stocks (4/5)
+    fireEvent.click(screen.getByRole('button', { name: /Introduction to Stocks/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+    answerQuizQuestions([
+      /A fractional equity ownership stake in the corporation/i,
+      /FDIC protects bank deposits from bank failures/i,
+      /Capital appreciation .* and dividend distributions/i,
+      /Company-specific \(idiosyncratic\) risks/i,
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+    expect(screen.getByTestId('mastery-crown-chest')).toHaveTextContent(
+      /4 \/ 5 Units Mastered -> \+300 Mastery Chest!/i
+    );
+    expect(loadAuraState(scope).learningAwards?.['learning-mastery-chest']).toBeUndefined();
+
+    // Pass Options Primer (5/5) -> auto-awards +300 Mastery Crown Chest
+    fireEvent.click(screen.getByRole('button', { name: /Options Primer \(Educational Only\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+    answerQuizQuestions([
+      /to buy 100 shares of the underlying stock at a specified strike price/i,
+      /The total premium \(cost\) paid upfront to purchase the option contract/i,
+      /The natural erosion of an option's extrinsic value over time/i,
+      /high leverage, rapid time decay, complex Greek sensitivities/i,
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+
+    expect(screen.getByTestId('mastery-crown-chest')).toHaveTextContent(
+      /5 \/ 5 Units Mastered · \+300 Mastery Chest Claimed!/i
+    );
+    const breakdown = screen.getByTestId('quiz-aura-breakdown');
+    expect(breakdown).toHaveTextContent(/Mastery Crown Chest \(5\/5 Units\)/i);
+    expect(breakdown).toHaveTextContent(/\+300 Aura/i);
+    expect(loadAuraState(scope).learningAwards?.['learning-mastery-chest']).toBe(300);
+
+    // Retaking Unit 5 does NOT double-award Mastery Crown Chest
+    const balanceAfterChest = loadAuraState(scope).points;
+    fireEvent.click(screen.getByRole('button', { name: /Retry Quiz/i }));
+    answerQuizQuestions([
+      /to buy 100 shares of the underlying stock at a specified strike price/i,
+      /The total premium \(cost\) paid upfront to purchase the option contract/i,
+      /The natural erosion of an option's extrinsic value over time/i,
+      /high leverage, rapid time decay, complex Greek sensitivities/i,
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+0 Aura');
+    expect(loadAuraState(scope).points).toBe(balanceAfterChest);
+  });
+
+  it('displays live Combo Bonus Potential in Stage 3 header and awards tiered +25/+50 combo streaks on pass', () => {
+    const fiveQuestionQuiz: Quiz = {
+      id: 'quiz-cd-basics',
+      version: 1,
+      lesson_id: 'cd-basics',
+      questions: [
+        {
+          id: 'q1',
+          prompt: 'Q1',
+          options: [
+            { id: 'opt_a', text: 'Right 1' },
+            { id: 'opt_b', text: 'Wrong 1' },
+          ],
+        },
+        {
+          id: 'q2',
+          prompt: 'Q2',
+          options: [
+            { id: 'opt_a', text: 'Right 2' },
+            { id: 'opt_b', text: 'Wrong 2' },
+          ],
+        },
+        {
+          id: 'q3',
+          prompt: 'Q3',
+          options: [
+            { id: 'opt_a', text: 'Right 3' },
+            { id: 'opt_b', text: 'Wrong 3' },
+          ],
+        },
+        {
+          id: 'q4',
+          prompt: 'Q4',
+          options: [
+            { id: 'opt_a', text: 'Right 4' },
+            { id: 'opt_b', text: 'Wrong 4' },
+          ],
+        },
+        {
+          id: 'q5',
+          prompt: 'Q5',
+          options: [
+            { id: 'opt_a', text: 'Right 5' },
+            { id: 'opt_b', text: 'Wrong 5' },
+          ],
+        },
+      ],
+    };
+
+    const fiveQuestionKey: QuizScoringData = {
+      answerKey: { q1: 'opt_a', q2: 'opt_a', q3: 'opt_a', q4: 'opt_a', q5: 'opt_a' },
+      explanations: { q1: 'E1', q2: 'E2', q3: 'E3', q4: 'E4', q5: 'E5' },
+    };
+
+    // 2-in-a-row max streak (Q1, Q2 right; Q3 wrong; Q4, Q5 right => 4/5 = 80% pass, +25 Aura combo)
+    const view2 = render(
+      <LearningView
+        initialTopicId="cd-basics"
+        storageScope="combo-2-learner"
+        quizzes={{ 'quiz-cd-basics': fiveQuestionQuiz }}
+        serverAnswerKeys={{ 'quiz-cd-basics': fiveQuestionKey }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+    expect(screen.getByTestId('quiz-combo-potential')).toHaveTextContent(/🔥 Combo Bonus Potential/i);
+
+    answerQuizQuestions(['Right 1', 'Right 2', 'Wrong 3', 'Right 4', 'Right 5']);
+    expect(screen.getByTestId('quiz-combo-potential')).toHaveTextContent(/4\/4 Flawless Eligible/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+    expect(screen.getByTestId('quiz-combo-badge')).toHaveTextContent(
+      /🔥 Quiz Hot Streak Combo \(2\/5\): \+25 Aura/i
+    );
+    expect(loadAuraState('combo-2-learner').learningAwards?.['lesson-combo:cd-basics']).toBe(25);
+    view2.unmount();
+
+    // 3-in-a-row max streak (Q1, Q2, Q3 right; Q4 wrong; Q5 right => 4/5 = 80% pass, +50 Aura combo)
+    render(
+      <LearningView
+        initialTopicId="cd-basics"
+        storageScope="combo-3-learner"
+        quizzes={{ 'quiz-cd-basics': fiveQuestionQuiz }}
+        serverAnswerKeys={{ 'quiz-cd-basics': fiveQuestionKey }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+    answerQuizQuestions(['Right 1', 'Right 2', 'Right 3', 'Wrong 4', 'Right 5']);
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+
+    expect(screen.getByTestId('quiz-combo-badge')).toHaveTextContent(
+      /🔥 Quiz Hot Streak Combo \(3\/5\): \+50 Aura/i
+    );
+    expect(loadAuraState('combo-3-learner').learningAwards?.['lesson-combo:cd-basics']).toBe(50);
+  });
+
+  it('awards the exact combo delta upgrade when retaking a passed quiz for a higher streak', () => {
+    const fiveQuestionQuiz: Quiz = {
+      id: 'quiz-cd-basics',
+      version: 1,
+      lesson_id: 'cd-basics',
+      questions: [
+        {
+          id: 'q1',
+          prompt: 'Q1',
+          options: [
+            { id: 'opt_a', text: 'Right 1' },
+            { id: 'opt_b', text: 'Wrong 1' },
+          ],
+        },
+        {
+          id: 'q2',
+          prompt: 'Q2',
+          options: [
+            { id: 'opt_a', text: 'Right 2' },
+            { id: 'opt_b', text: 'Wrong 2' },
+          ],
+        },
+        {
+          id: 'q3',
+          prompt: 'Q3',
+          options: [
+            { id: 'opt_a', text: 'Right 3' },
+            { id: 'opt_b', text: 'Wrong 3' },
+          ],
+        },
+        {
+          id: 'q4',
+          prompt: 'Q4',
+          options: [
+            { id: 'opt_a', text: 'Right 4' },
+            { id: 'opt_b', text: 'Wrong 4' },
+          ],
+        },
+        {
+          id: 'q5',
+          prompt: 'Q5',
+          options: [
+            { id: 'opt_a', text: 'Right 5' },
+            { id: 'opt_b', text: 'Wrong 5' },
+          ],
+        },
+      ],
+    };
+
+    const fiveQuestionKey: QuizScoringData = {
+      answerKey: { q1: 'opt_a', q2: 'opt_a', q3: 'opt_a', q4: 'opt_a', q5: 'opt_a' },
+      explanations: { q1: 'E1', q2: 'E2', q3: 'E3', q4: 'E4', q5: 'E5' },
+    };
+
+    render(
+      <LearningView
+        initialTopicId="cd-basics"
+        storageScope="combo-upgrade-learner"
+        quizzes={{ 'quiz-cd-basics': fiveQuestionQuiz }}
+        serverAnswerKeys={{ 'quiz-cd-basics': fiveQuestionKey }}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Step 3: Quiz/i }));
+
+    // Attempt 1: 4/5 (80% pass, 3-in-a-row streak) -> +50 combo (+150 base + 50 combo + 350 daily + 500 weekly = 1,050)
+    answerQuizQuestions(['Right 1', 'Right 2', 'Right 3', 'Wrong 4', 'Right 5']);
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+
+    expect(screen.getByTestId('quiz-combo-badge')).toHaveTextContent(
+      /🔥 Quiz Hot Streak Combo \(3\/5\): \+50 Aura/i
+    );
+    expect(loadAuraState('combo-upgrade-learner').learningAwards?.['lesson-combo:cd-basics']).toBe(50);
+    expect(loadAuraState('combo-upgrade-learner').points).toBe(1050);
+
+    // Attempt 2: Retry & score 5/5 (100% pass) -> upgrades combo from 50 to 100 (+50 delta) + 100% badge (+1,000)
+    fireEvent.click(screen.getByRole('button', { name: /Retry Quiz/i }));
+    answerQuizQuestions(['Right 1', 'Right 2', 'Right 3', 'Right 4', 'Right 5']);
+    fireEvent.click(screen.getByRole('button', { name: /Submit Quiz/i }));
+
+    expect(loadAuraState('combo-upgrade-learner').learningAwards?.['lesson-combo:cd-basics']).toBe(100);
+    expect(loadAuraState('combo-upgrade-learner').points).toBe(2100);
+    expect(screen.getByTestId('quiz-combo-badge')).toHaveTextContent(
+      /🔥 Quiz Hot Streak Combo Upgrade \(5\/5\): \+50 Aura/i
+    );
+    const breakdown = screen.getByTestId('quiz-aura-breakdown');
+    expect(breakdown).toHaveTextContent(/🔥 Quiz Hot Streak Combo Upgrade \(5\/5\)/i);
+    expect(breakdown).toHaveTextContent(/\+50 Aura/i);
+    expect(breakdown).toHaveTextContent(/Balance: 1,050 → 2,100 Aura/i);
+    expect(screen.getByTestId('quiz-aura-total')).toHaveTextContent('+1,050 Aura');
   });
 });

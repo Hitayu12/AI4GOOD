@@ -1,13 +1,31 @@
-import { useState, useId } from 'react';
+import { useEffect, useState, useId } from 'react';
 import { AuraState } from '../aura/auraTypes';
-import { addAuraPoints, loadAuraState } from '../aura/auraService';
+import { addAuraPoints, loadAuraState, saveAuraState } from '../aura/auraService';
 import { soundFx } from '../gamification/soundFxService';
+import { learnerStorageKey } from '../practiceStorage';
+import { getStandings, loadProfile, regions, schoolName } from '../profile/studentProfile';
 
 export interface RivalLeaderboardModalProps {
   isOpen: boolean;
   onClose: () => void;
   auraState: AuraState;
   onUpdateAura?: (updated: AuraState) => void;
+  accountId?: string;
+}
+
+const RIVAL_DUELS_STORAGE_KEY = 'ai4good_rival_duels_v1';
+
+function loadDueledIds(accountId?: string): Record<string, boolean> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(learnerStorageKey(RIVAL_DUELS_STORAGE_KEY, accountId));
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value === true));
+  } catch {
+    return {};
+  }
 }
 
 interface RivalCompetitor {
@@ -186,12 +204,17 @@ export function RivalLeaderboardModal({
   onClose,
   auraState,
   onUpdateAura,
+  accountId,
 }: RivalLeaderboardModalProps) {
   const titleId = useId();
   const descId = useId();
   const [activeTab, setActiveTab] = useState<'weekly' | 'alltime' | 'collegiate'>('weekly');
   const [challengedRival, setChallengedRival] = useState<string | null>(null);
-  const [dueledIds, setDueledIds] = useState<Record<string, boolean>>({});
+  const [dueledIds, setDueledIds] = useState<Record<string, boolean>>(() => loadDueledIds(accountId));
+
+  useEffect(() => {
+    setDueledIds(loadDueledIds(accountId));
+  }, [accountId]);
 
   if (!isOpen) return null;
 
@@ -216,16 +239,45 @@ export function RivalLeaderboardModal({
   const userRank = rankedRoster.find((r) => r.isUser)?.rank ?? 4;
   const countdownLabel = getSundayUtcCountdown();
 
+  const studentProfile = loadProfile();
+  const selectedSchool = schoolName(studentProfile);
+  const schoolStandings = getStandings('schools', studentProfile, auraState.points);
+  const mySchoolStanding = schoolStandings.find((entry) => entry.current);
+  const regionLabel = regions.find(([code]) => code === studentProfile.stateCode)?.[1] ?? 'your state';
+  const nextRivalSchool = mySchoolStanding && mySchoolStanding.rank > 1
+    ? schoolStandings.find((entry) => entry.rank === mySchoolStanding.rank - 1) ?? schoolStandings[0]
+    : undefined;
+  const auraToPassSchool = mySchoolStanding && nextRivalSchool
+    ? Math.max(1, nextRivalSchool.points - mySchoolStanding.points + 1)
+    : 0;
+
   const handleChallenge = (competitorId: string, username: string) => {
     if (dueledIds[competitorId]) return;
     soundFx.playTactileClick();
     soundFx.playCoinPing();
-    setDueledIds((prev) => ({ ...prev, [competitorId]: true }));
+    const nextDueledIds = { ...dueledIds, [competitorId]: true };
+    setDueledIds(nextDueledIds);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(
+          learnerStorageKey(RIVAL_DUELS_STORAGE_KEY, accountId),
+          JSON.stringify(nextDueledIds)
+        );
+      } catch {
+        // Ignore storage quota or private browsing errors.
+      }
+    }
     setChallengedRival(username);
 
-    const hasStored = typeof window !== 'undefined' && localStorage.getItem('ai4good_aura_state_v1') !== null;
-    const latestState = hasStored ? loadAuraState() : auraState;
-    const updated = addAuraPoints(latestState, 25);
+    const auraStorageKey = learnerStorageKey('ai4good_aura_state_v1', accountId);
+    const hasStored = typeof window !== 'undefined' && window.localStorage?.getItem(auraStorageKey) !== null;
+    const latestState = hasStored ? loadAuraState(accountId) : auraState;
+    const updated = addAuraPoints(latestState, 25, accountId);
+    saveAuraState(updated, accountId);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new CustomEvent('ai4good:aura-updated', { detail: updated }));
+    }
     onUpdateAura?.(updated);
 
     setTimeout(() => setChallengedRival(null), 3000);
@@ -313,6 +365,26 @@ export function RivalLeaderboardModal({
               </span>
             </div>
           </div>
+        </div>
+
+        {/* School vs. School Rivalry Bar */}
+        <div
+          data-testid="school-rivalry-bar"
+          className="relative z-10 p-3.5 rounded-2xl bg-gradient-to-r from-indigo-950/90 via-slate-900/90 to-purple-950/90 border border-indigo-500/40 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="text-lg" aria-hidden="true">🏫</span>
+            <span className="text-slate-200 font-semibold">
+              {selectedSchool && mySchoolStanding
+                ? nextRivalSchool
+                  ? `${mySchoolStanding.name} is #${mySchoolStanding.rank} in ${regionLabel} — +${auraToPassSchool.toLocaleString()} Aura passes #${nextRivalSchool.rank} ${nextRivalSchool.name}!`
+                  : `${mySchoolStanding.name} is #1 in ${regionLabel} with ${mySchoolStanding.points.toLocaleString()} Aura!`
+                : 'School Rivalry: Set your school in Profile to compete in state school standings.'}
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 font-bold text-[10px] uppercase tracking-wider">
+            School League
+          </span>
         </div>
 
         {/* Tab Filters */}

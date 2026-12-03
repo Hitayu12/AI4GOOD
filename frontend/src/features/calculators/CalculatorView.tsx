@@ -438,6 +438,10 @@ export function CalculatorView({
   const annualRatePercent = fieldNumber(annualRateStr);
   const horizonMonths = fieldNumber(horizonStr);
 
+  useEffect(() => {
+    setTablePage(0);
+  }, [horizonMonths]);
+
   const validation = validateCalculatorInputs({
     startingAmount,
     monthlyContribution,

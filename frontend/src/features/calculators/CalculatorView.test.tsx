@@ -200,6 +200,24 @@ describe('CalculatorView Component', () => {
     expect(tbody?.querySelectorAll('tr')).toHaveLength(60);
   });
 
+  it('resets table pagination to page 1 when horizonMonths shrinks and re-expands', () => {
+    render(<CalculatorView />);
+
+    const horizonInput = screen.getByLabelText(/How Long/i);
+    fireEvent.change(horizonInput, { target: { value: '60' } });
+    fireEvent.click(screen.getByRole('tab', { name: /Math & Table/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    expect(screen.getByText(/Page 2 of 3/i)).toBeInTheDocument();
+
+    // Shrink to 12 months, then re-expand back to 60 months
+    fireEvent.change(horizonInput, { target: { value: '12' } });
+    fireEvent.change(horizonInput, { target: { value: '60' } });
+
+    expect(screen.getByText(/Page 1 of 3/i)).toBeInTheDocument();
+    expect(screen.getByText(/Showing months 1–24 of 60/i)).toBeInTheDocument();
+  });
+
   it('labels negative total growth as Projected Loss instead of Free Growth and renders visual growth meter', () => {
     render(<CalculatorView />);
 

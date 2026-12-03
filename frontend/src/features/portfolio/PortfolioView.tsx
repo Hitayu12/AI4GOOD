@@ -202,17 +202,24 @@ export function PortfolioView({
     return effectiveInitialCash;
   }, [cashProp, portfolio?.cash, effectiveInitialCash]);
 
+  const resolvePositionMarketValue = (pos: Position): number => {
+    const shares = pos.quantity || 0;
+    const mktPrice = parseAmount(pos.market_price, 0);
+    const parsedMktVal = parseAmount(pos.market_value, NaN);
+    return !Number.isNaN(parsedMktVal) && parsedMktVal > 0 ? parsedMktVal : shares * mktPrice;
+  };
+
   // 5. Total positions market value
   const totalPositionsMarketValue = useMemo(() => {
-    return effectivePositions.reduce((acc, pos) => {
-      const shares = pos.quantity || 0;
-      const mktPrice = parseAmount(pos.market_price, 0);
-      const mktVal = parseAmount(pos.market_value, shares * mktPrice);
-      return acc + mktVal;
-    }, 0);
+    return effectivePositions.reduce(
+      (acc, pos) => acc + resolvePositionMarketValue(pos),
+      0
+    );
   }, [effectivePositions]);
   const shockedPosition = effectivePositions.find(({ symbol }) => symbol === shockAsset);
-  const shockedValue = shockedPosition ? parseAmount(shockedPosition.market_value, 0) : totalPositionsMarketValue;
+  const shockedValue = shockedPosition
+    ? resolvePositionMarketValue(shockedPosition)
+    : totalPositionsMarketValue;
   const shockLoss = shockedValue * shock / 100;
 
   // 6. Total Equity

@@ -13,8 +13,12 @@ import {
   FIXTURE_DATASET_METADATA,
   FIXTURE_DATASETS,
   filterVisibleMarketData,
-  INITIAL_SIMULATION_FIXTURE,
+  getReplayEraPreset,
   getReplaySessionDates,
+  getSimulationDataset,
+  INITIAL_SIMULATION_FIXTURE,
+  REPLAY_ERA_PRESETS,
+  ReplayEraPreset,
 } from './simulationFixtures';
 import { SimulationService } from './simulationService';
 import { TabOverviewModal } from '../../components/common/TabOverviewModal';
@@ -22,8 +26,21 @@ import { TradeConfirmationModal, ExecutedTradeReceipt } from '../trading/TradeCo
 import { Position, Transaction } from '../trading/tradingTypes';
 import { LossGainBadge } from '../portfolio/PortfolioView';
 import { SYMBOL_NAMES, SYMBOL_SECTORS } from '../trading/TradingView';
-import { questTracker } from '../gamification/questTrackerService';
+import {
+  BADGE_UNLOCKED_EVENT,
+  LEVEL_UP_EVENT,
+  QUEST_COMPLETED_EVENT,
+  questTracker,
+} from '../gamification/questTrackerService';
 import { soundFx } from '../gamification/soundFxService';
+import {
+  applyAuraWager,
+  consumeReplayBoost,
+  loadAuraState,
+  purchaseShopItem,
+  syncLearningAwards,
+} from '../aura/auraService';
+import { AuraState, ChartThemeId } from '../aura/auraTypes';
 import { isRecord, readPractice, writePractice } from '../practiceStorage';
 import { Tuck } from '../home/Tuck';
 import paydayCover from '../home/payday-cover.jpg';
@@ -56,6 +73,110 @@ const FW_THEME_VARS = {
 
 const TACTILE_BTN_BASE =
   'fw-quiet cursor-pointer select-none text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed';
+
+const WAGER_OPTIONS = [0, 25, 50, 100] as const;
+
+type ChartThemePalette = {
+  containerClass: string;
+  symbolPillClass: string;
+  toggleActiveClass: string;
+  lineStroke: string;
+  gradTop: string;
+  gradBottom: string;
+  gridStroke: string;
+  axisText: string;
+  axisActiveText: string;
+  dotActive: string;
+  dotIdle: string;
+  dotStroke: string;
+  candleUp: string;
+  candleDown: string;
+  badgeLabel: string | null;
+};
+
+const CHART_THEME_PALETTES: Record<ChartThemeId, ChartThemePalette> = {
+  default: {
+    containerClass: 'bg-[#242042] border-[#392e66]',
+    symbolPillClass: 'bg-[#dbfb84] text-[#242042]',
+    toggleActiveClass: 'bg-[#dbfb84] text-[#242042] shadow-sm',
+    lineStroke: '#dbfb84',
+    gradTop: '#dbfb84',
+    gradBottom: '#5637ca',
+    gridStroke: '#5637ca',
+    axisText: '#b7a9e6',
+    axisActiveText: '#dbfb84',
+    dotActive: '#dbfb84',
+    dotIdle: '#a7f37a',
+    dotStroke: '#242042',
+    candleUp: '#7be495',
+    candleDown: '#ff9b85',
+    badgeLabel: null,
+  },
+  'theme-cyber-neon': {
+    containerClass: 'bg-[#090d1f] border-[#22d3ee]/60',
+    symbolPillClass: 'bg-[#22d3ee] text-[#090d1f]',
+    toggleActiveClass: 'bg-[#22d3ee] text-[#090d1f] shadow-sm',
+    lineStroke: '#22d3ee',
+    gradTop: '#22d3ee',
+    gradBottom: '#a855f7',
+    gridStroke: '#a855f7',
+    axisText: '#c084fc',
+    axisActiveText: '#22d3ee',
+    dotActive: '#22d3ee',
+    dotIdle: '#e879f9',
+    dotStroke: '#090d1f',
+    candleUp: '#22d3ee',
+    candleDown: '#f43f5e',
+    badgeLabel: '🌌 Cyber Neon',
+  },
+  'theme-emerald-pro': {
+    containerClass: 'bg-[#061f18] border-[#10b981]/60',
+    symbolPillClass: 'bg-[#fbbf24] text-[#061f18]',
+    toggleActiveClass: 'bg-[#10b981] text-[#061f18] shadow-sm',
+    lineStroke: '#10b981',
+    gradTop: '#10b981',
+    gradBottom: '#fbbf24',
+    gridStroke: '#059669',
+    axisText: '#6ee7b7',
+    axisActiveText: '#fbbf24',
+    dotActive: '#fbbf24',
+    dotIdle: '#34d399',
+    dotStroke: '#061f18',
+    candleUp: '#34d399',
+    candleDown: '#fb7185',
+    badgeLabel: '💹 Wall St Emerald',
+  },
+};
+
+function computeSpyBenchmark(sim: Simulation): {
+  spyStartPrice: number;
+  spyCurrentPrice: number;
+  benchmarkValueDollars: number;
+  benchmarkReturnDollars: number;
+  benchmarkReturnPct: number;
+} {
+  const initialDollars = sim.initial_cash / 100;
+  const startBars = filterVisibleMarketData('SPY', sim.start_session, sim.dataset_id);
+  const currentBars = filterVisibleMarketData('SPY', sim.current_session, sim.dataset_id);
+  const spyStartPrice = startBars[0] ? parseFloat(startBars[0].close) : 0;
+  const spyCurrentPrice = currentBars[currentBars.length - 1]
+    ? parseFloat(currentBars[currentBars.length - 1].close)
+    : 0;
+  const benchmarkValueDollars =
+    spyStartPrice > 0 && spyCurrentPrice > 0
+      ? (initialDollars / spyStartPrice) * spyCurrentPrice
+      : initialDollars;
+  const benchmarkReturnDollars = benchmarkValueDollars - initialDollars;
+  const benchmarkReturnPct =
+    initialDollars > 0 ? (benchmarkReturnDollars / initialDollars) * 100 : 0;
+  return {
+    spyStartPrice,
+    spyCurrentPrice,
+    benchmarkValueDollars,
+    benchmarkReturnDollars,
+    benchmarkReturnPct,
+  };
+}
 
 const PREDICTION_OPTIONS = [
   {
@@ -230,20 +351,27 @@ function MarketReplayChart({
   activeSession,
   mode,
   onModeChange,
+  chartTheme = 'default',
 }: {
   bars: MarketDataBar[];
   selectedSymbol: string;
   activeSession: string;
   mode: 'candles' | 'line';
   onModeChange: (mode: 'candles' | 'line') => void;
+  chartTheme?: ChartThemeId;
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const chartId = useId().replace(/:/g, '');
   const areaGradId = `fw-area-${chartId}`;
+  const palette = CHART_THEME_PALETTES[chartTheme] ?? CHART_THEME_PALETTES.default;
 
   if (bars.length === 0) {
     return (
-      <div className="h-64 flex items-center justify-center rounded-3xl bg-[#242042] border-2 border-[#4f32a9]/60 text-[#d8cbf8] text-xs font-mono">
+      <div
+        data-testid="market-replay-chart"
+        data-chart-theme={chartTheme}
+        className={`h-64 flex items-center justify-center rounded-3xl border-2 text-[#d8cbf8] text-xs font-mono ${palette.containerClass}`}
+      >
         Awaiting market data feed...
       </div>
     );
@@ -305,18 +433,30 @@ function MarketReplayChart({
   const stockName = SYMBOL_NAMES[selectedSymbol] || selectedSymbol;
 
   return (
-    <div className="relative rounded-2xl bg-[#242042] border border-[#392e66] p-4 sm:p-5 shadow-sm overflow-hidden text-white">
+    <div
+      data-testid="market-replay-chart"
+      data-chart-theme={chartTheme}
+      className={`relative rounded-2xl border p-4 sm:p-5 shadow-sm overflow-hidden text-white ${palette.containerClass}`}
+    >
       {/* Clean, Kid-Friendly Chart Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono font-black text-xs px-2.5 py-0.5 rounded-lg bg-[#dbfb84] text-[#242042]">
+            <span className={`font-mono font-black text-xs px-2.5 py-0.5 rounded-lg ${palette.symbolPillClass}`}>
               {selectedSymbol}
             </span>
             <span className="text-sm font-bold text-[#eee6ff]">{stockName}</span>
             <span className="text-[11px] font-mono text-[#c7b9f0]">
               · {activeBar.session_date}
             </span>
+            {palette.badgeLabel && (
+              <span
+                data-testid="chart-theme-badge"
+                className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white/10 border border-white/20 text-white"
+              >
+                {palette.badgeLabel}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-baseline gap-2.5">
@@ -337,7 +477,7 @@ function MarketReplayChart({
               {deltaPct.toFixed(2)}%)
             </span>
             {hoveredIdx !== null && bars[hoveredIdx] && (
-              <span className="text-xs font-mono text-[#dbfb84]">
+              <span className="text-xs font-mono" style={{ color: palette.lineStroke }}>
                 Point: ${parseFloat(bars[hoveredIdx].close).toFixed(2)}
               </span>
             )}
@@ -350,7 +490,7 @@ function MarketReplayChart({
             type="button"
             onClick={() => onModeChange('line')}
             className={`px-3 py-1 rounded-lg transition-colors cursor-pointer ${
-              mode === 'line' ? 'bg-[#dbfb84] text-[#242042] shadow-sm' : 'text-[#e8dcff] hover:text-white'
+              mode === 'line' ? palette.toggleActiveClass : 'text-[#e8dcff] hover:text-white'
             }`}
           >
             Line
@@ -359,7 +499,7 @@ function MarketReplayChart({
             type="button"
             onClick={() => onModeChange('candles')}
             className={`px-3 py-1 rounded-lg transition-colors cursor-pointer ${
-              mode === 'candles' ? 'bg-[#dbfb84] text-[#242042] shadow-sm' : 'text-[#e8dcff] hover:text-white'
+              mode === 'candles' ? palette.toggleActiveClass : 'text-[#e8dcff] hover:text-white'
             }`}
           >
             Candles
@@ -376,8 +516,8 @@ function MarketReplayChart({
         >
           <defs>
             <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#dbfb84" stopOpacity="0.32" />
-              <stop offset="100%" stopColor="#5637ca" stopOpacity="0.0" />
+              <stop offset="0%" stopColor={palette.gradTop} stopOpacity="0.32" />
+              <stop offset="100%" stopColor={palette.gradBottom} stopOpacity="0.0" />
             </linearGradient>
           </defs>
 
@@ -391,7 +531,7 @@ function MarketReplayChart({
                   y1={y}
                   x2={svgWidth - padRight}
                   y2={y}
-                  stroke="#5637ca"
+                  stroke={palette.gridStroke}
                   strokeWidth="1"
                   strokeDasharray="4 4"
                   strokeOpacity="0.45"
@@ -399,7 +539,7 @@ function MarketReplayChart({
                 <text
                   x={svgWidth - padRight + 10}
                   y={y + 4}
-                  fill="#c7b9f0"
+                  fill={palette.axisText}
                   fontSize="11"
                   fontFamily="monospace"
                   textAnchor="start"
@@ -422,7 +562,7 @@ function MarketReplayChart({
                 y={padTop + chartH - volH}
                 width={candleW}
                 height={volH}
-                fill={isUp ? '#7be495' : '#ff9b85'}
+                fill={isUp ? palette.candleUp : palette.candleDown}
                 fillOpacity="0.16"
                 rx="2"
               />
@@ -436,7 +576,7 @@ function MarketReplayChart({
               y1={getY(parseFloat(bars[0].close))}
               x2={svgWidth - padRight}
               y2={getY(parseFloat(bars[0].close))}
-              stroke="#dbfb84"
+              stroke={palette.lineStroke}
               strokeWidth="2"
               strokeDasharray="6 6"
               strokeOpacity="0.55"
@@ -450,7 +590,7 @@ function MarketReplayChart({
               {bars.length > 1 && (
                 <polyline
                   fill="none"
-                  stroke="#dbfb84"
+                  stroke={palette.lineStroke}
                   strokeWidth="3.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -476,14 +616,14 @@ function MarketReplayChart({
                       data-testid={`chart-hit-${bar.session_date}`}
                     />
                     {isCur && (
-                      <circle cx={x} cy={y} r={11} fill="#dbfb84" fillOpacity="0.22" />
+                      <circle cx={x} cy={y} r={11} fill={palette.dotActive} fillOpacity="0.22" />
                     )}
                     <circle
                       cx={x}
                       cy={y}
                       r={isCur ? 6.5 : hoveredIdx === i ? 5.5 : 4}
-                      fill={isCur ? '#dbfb84' : '#a7f37a'}
-                      stroke="#242042"
+                      fill={isCur ? palette.dotActive : palette.dotIdle}
+                      stroke={palette.dotStroke}
                       strokeWidth="2"
                     />
                   </g>
@@ -504,7 +644,7 @@ function MarketReplayChart({
               const yClose = getY(c);
               const top = Math.min(yOpen, yClose);
               const height = Math.max(3, Math.abs(yClose - yOpen));
-              const color = isUp ? '#7be495' : '#ff9b85';
+              const color = isUp ? palette.candleUp : palette.candleDown;
               const isCur = bar.session_date === activeSession;
 
               return (
@@ -537,7 +677,7 @@ function MarketReplayChart({
                     rx="2.5"
                   />
                   {isCur && (
-                    <circle cx={x} cy={Math.max(8, top - 7)} r="3.5" fill="#dbfb84" />
+                    <circle cx={x} cy={Math.max(8, top - 7)} r="3.5" fill={palette.dotActive} />
                   )}
                 </g>
               );
@@ -556,7 +696,7 @@ function MarketReplayChart({
                 <text
                   x={x}
                   y={svgHeight - 10}
-                  fill={isCur ? '#dbfb84' : '#b7a9e6'}
+                  fill={isCur ? palette.axisActiveText : palette.axisText}
                   fontSize="11"
                   fontFamily="monospace"
                   fontWeight={isCur ? 'bold' : 'normal'}
@@ -618,7 +758,28 @@ export function SimulationView({
     simulations.find((s) => s.id === activeSimulationId) || simulations[0] || INITIAL_SIMULATION_FIXTURE;
 
   const activeDataset: DatasetMetadata =
-    datasets.find((d) => d.id === activeSimulation.dataset_id) || defaultDataset;
+    datasets.find((d) => d.id === activeSimulation.dataset_id) ||
+    getSimulationDataset(activeSimulation.dataset_id) ||
+    defaultDataset;
+
+  const activeEraPreset: ReplayEraPreset = getReplayEraPreset(activeSimulation.dataset_id);
+
+  // Aura state & live cross-tab/modal storage sync
+  const [auraState, setAuraState] = useState<AuraState>(() => loadAuraState(storageScope));
+
+  useEffect(() => {
+    const syncAura = () => {
+      setAuraState(loadAuraState(storageScope));
+    };
+    syncAura();
+    const events = ['storage', QUEST_COMPLETED_EVENT, BADGE_UNLOCKED_EVENT, LEVEL_UP_EVENT];
+    events.forEach((evt) => window.addEventListener(evt, syncAura));
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, syncAura));
+    };
+  }, [storageScope]);
+
+  const equippedChartTheme: ChartThemeId = auraState.equippedChartTheme ?? 'default';
 
   const sessionDates = useMemo(
     () => getReplaySessionDates(activeDataset.session_dates, activeSimulation.start_session, activeSimulation.end_session),
@@ -630,7 +791,8 @@ export function SimulationView({
 
   const visibleMarketData: MarketDataBar[] = filterVisibleMarketData(
     selectedSymbol,
-    activeSimulation.current_session
+    activeSimulation.current_session,
+    activeSimulation.dataset_id
   );
 
   // Advance & Arcade Streak state
@@ -639,6 +801,9 @@ export function SimulationView({
   const [prediction, setPrediction] = useState<-1 | 0 | 1>();
   const [predictionResult, setPredictionResult] = useState('');
   const [predictionOutcome, setPredictionOutcome] = useState<PredictionOutcome>(null);
+  const [wager, setWager] = useState<number>(0);
+  const [wagerFeedback, setWagerFeedback] = useState<{ type: 'win' | 'loss'; text: string } | null>(null);
+  const [alphaAwardedNotice, setAlphaAwardedNotice] = useState<string | null>(null);
   const initialWallet = saved?.wallets[activeSimulationId];
   const [predictions, setPredictions] = useState(() => initialWallet?.predictions ?? saved?.predictions ?? 0);
   const [correctPredictions, setCorrectPredictions] = useState(
@@ -648,15 +813,24 @@ export function SimulationView({
   const [dayHoldingDelta, setDayHoldingDelta] = useState<number | null>(null);
 
   useEffect(() => {
+    if (wager > 0 && auraState.points < wager) {
+      setWager(0);
+    }
+  }, [auraState.points, wager]);
+
+  useEffect(() => {
     setPrediction(undefined);
     setPredictionResult('');
     setPredictionOutcome(null);
     setDayHoldingDelta(null);
+    setWagerFeedback(null);
   }, [activeSimulationId, selectedSymbol]);
 
   // Create Simulation Form State
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [startingCashInput, setStartingCashInput] = useState<string>(DEFAULT_STARTING_CASH_USD.toString());
+  const [applySeedBoost, setApplySeedBoost] = useState<boolean>(false);
+  const [eraFeedback, setEraFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [cashValidationError, setCashValidationError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [isOverviewOpen, setIsOverviewOpen] = useState<boolean>(false);
@@ -719,11 +893,49 @@ export function SimulationView({
     setPredictionResult('');
     setPredictionOutcome(null);
     setDayHoldingDelta(null);
+    setWagerFeedback(null);
+  };
+
+  const maybeAwardAlphaTrophy = (sim: Simulation, equityDollars: number) => {
+    if (sim.status !== 'completed') return;
+    const { benchmarkValueDollars } = computeSpyBenchmark(sim);
+    if (equityDollars <= benchmarkValueDollars) return;
+    const awardKey = `sim-alpha:${sim.id}`;
+    const fresh = loadAuraState(storageScope);
+    if (fresh.learningAwards && Object.prototype.hasOwnProperty.call(fresh.learningAwards, awardKey)) {
+      return;
+    }
+    const updatedAura = syncLearningAwards(fresh, { [awardKey]: 250 }, storageScope);
+    setAuraState(updatedAura);
+    window.dispatchEvent(new Event('storage'));
+    setAlphaAwardedNotice('🏆 Alpha Trophy Unlocked! Beat the S&P 500 for +250 Aura Jackpot!');
+    soundFx.playLevelUpChime();
+    triggerConfetti({ particleCount: 110 });
+  };
+
+  const handleUnlockEra = (era: ReplayEraPreset) => {
+    setEraFeedback(null);
+    const fresh = loadAuraState(storageScope);
+    const res = purchaseShopItem(fresh, era.id, storageScope);
+    if (!res.purchased) {
+      setEraFeedback({ type: 'error', text: res.error ?? 'Not enough Aura points.' });
+      return;
+    }
+    setAuraState(res.updatedState);
+    setSelectedDatasetId(era.datasetId);
+    setEraFeedback({
+      type: 'success',
+      text: `Unlocked ${era.icon} ${era.name} (-${era.costAura} Aura)!`,
+    });
+    soundFx.playLevelUpChime();
+    triggerConfetti({ particleCount: 70 });
   };
 
   const handleSwitchSimulation = (simId: string) => {
     setActiveSimulationId(simId);
     setAdvanceError(null);
+    setAlphaAwardedNotice(null);
+    setWager(0);
     const chosen = simulations.find((s) => s.id === simId);
     if (chosen) {
       const wallet = wallets.current[simId];
@@ -744,9 +956,13 @@ export function SimulationView({
     }
   };
 
-  const revaluePositionsForSession = (currentPositions: Position[], sessionDate: string) =>
+  const revaluePositionsForSession = (
+    currentPositions: Position[],
+    sessionDate: string,
+    datasetId: string = activeSimulation.dataset_id
+  ) =>
     currentPositions.map((pos) => {
-      const bars = filterVisibleMarketData(pos.symbol, sessionDate);
+      const bars = filterVisibleMarketData(pos.symbol, sessionDate, datasetId);
       const bar = bars[bars.length - 1];
       const newPrice = bar ? parseFloat(bar.close) : parseFloat(pos.market_price);
       const costBasis = parseFloat(pos.cost_basis);
@@ -765,6 +981,7 @@ export function SimulationView({
     setPredictionResult('');
     setPredictionOutcome(null);
     setDayHoldingDelta(null);
+    setWagerFeedback(null);
     setTradeSuccessNotice(null);
 
     if (activeSimulation.status === 'completed') {
@@ -790,7 +1007,11 @@ export function SimulationView({
 
       if (prediction !== undefined) {
         const before = visibleMarketData[visibleMarketData.length - 1];
-        const revealedBars = filterVisibleMarketData(selectedSymbol, updated.current_session);
+        const revealedBars = filterVisibleMarketData(
+          selectedSymbol,
+          updated.current_session,
+          updated.dataset_id
+        );
         const after = revealedBars[revealedBars.length - 1];
         if (before && after && before.session_date !== after.session_date) {
           const change = Number(after.close) - Number(before.close);
@@ -816,6 +1037,27 @@ export function SimulationView({
             setStreak(0);
             soundFx.playTactileClick();
           }
+
+          if (wager > 0) {
+            const wagerRes = applyAuraWager(wager, isMatch, storageScope);
+            setAuraState(wagerRes.updatedState);
+            if (isMatch && wagerRes.delta > 0) {
+              setWagerFeedback({
+                type: 'win',
+                text: `🔥 Won +${wagerRes.delta} Aura from wager!`,
+              });
+              soundFx.playCoinPing();
+              triggerConfetti({ particleCount: 75 });
+            } else if (!isMatch && wagerRes.delta < 0) {
+              setWagerFeedback({
+                type: 'loss',
+                text: `💸 Lost ${Math.abs(wagerRes.delta)} Aura on call`,
+              });
+            }
+            if (wager > wagerRes.updatedState.points) {
+              setWager(0);
+            }
+          }
         } else {
           setPredictionOutcome('neutral');
           setPredictionResult('There is no new closing price for this symbol in this session.');
@@ -833,14 +1075,18 @@ export function SimulationView({
         (sum, pos) => sum + parseFloat(pos.market_value),
         0
       );
-      const updatedPositions = revaluePositionsForSession(positions, updated.current_session);
+      const updatedPositions = revaluePositionsForSession(
+        positions,
+        updated.current_session,
+        updated.dataset_id
+      );
       setPositions(updatedPositions);
 
+      const nextHoldingsValue = updatedPositions.reduce(
+        (sum, pos) => sum + parseFloat(pos.market_value),
+        0
+      );
       if (updatedPositions.length > 0) {
-        const nextHoldingsValue = updatedPositions.reduce(
-          (sum, pos) => sum + parseFloat(pos.market_value),
-          0
-        );
         const delta = nextHoldingsValue - prevHoldingsValue;
         setDayHoldingDelta(delta);
         if (delta > 0 && !matchedToday) {
@@ -850,6 +1096,8 @@ export function SimulationView({
       }
 
       if (updated.status === 'completed') {
+        const nextTotalEquityDollars = cashCents / 100 + nextHoldingsValue;
+        maybeAwardAlphaTrophy(updated, nextTotalEquityDollars);
         triggerConfetti({ particleCount: 90 });
       }
 
@@ -887,6 +1135,7 @@ export function SimulationView({
     setPredictionResult('');
     setPredictionOutcome(null);
     setDayHoldingDelta(null);
+    setWagerFeedback(null);
     setTradeSuccessNotice(null);
 
     if (activeSimulation.status === 'completed') {
@@ -914,14 +1163,18 @@ export function SimulationView({
         (sum, pos) => sum + parseFloat(pos.market_value),
         0
       );
-      const updatedPositions = revaluePositionsForSession(positions, latestSim.current_session);
+      const updatedPositions = revaluePositionsForSession(
+        positions,
+        latestSim.current_session,
+        latestSim.dataset_id
+      );
       setPositions(updatedPositions);
 
+      const nextHoldingsValue = updatedPositions.reduce(
+        (sum, pos) => sum + parseFloat(pos.market_value),
+        0
+      );
       if (updatedPositions.length > 0) {
-        const nextHoldingsValue = updatedPositions.reduce(
-          (sum, pos) => sum + parseFloat(pos.market_value),
-          0
-        );
         const delta = nextHoldingsValue - prevHoldingsValue;
         setDayHoldingDelta(delta);
         if (delta > 0) {
@@ -934,6 +1187,8 @@ export function SimulationView({
       }
 
       if (latestSim.status === 'completed') {
+        const nextTotalEquityDollars = cashCents / 100 + nextHoldingsValue;
+        maybeAwardAlphaTrophy(latestSim, nextTotalEquityDollars);
         triggerConfetti({ particleCount: 90 });
       }
 
@@ -993,6 +1248,8 @@ export function SimulationView({
       setPredictions(0);
       setCorrectPredictions(0);
       setStreak(0);
+      setWager(0);
+      setAlphaAwardedNotice(null);
       resetArcadeFeedback();
       setTradeValidationError(null);
       setTradeSuccessNotice('Reset simulation to Day 1 with fresh virtual cash!');
@@ -1012,6 +1269,7 @@ export function SimulationView({
     e.preventDefault();
     setCashValidationError(null);
     setAdvanceError(null);
+    setEraFeedback(null);
 
     const cashNum = parseFloat(startingCashInput.replace(/[^0-9.-]+/g, ''));
     if (!Number.isFinite(cashNum) || isNaN(cashNum)) {
@@ -1027,8 +1285,20 @@ export function SimulationView({
       return;
     }
 
-    const dataset = datasets.find((d) => d.id === selectedDatasetId) || defaultDataset;
-    const initialCashCents = Math.round(cashNum * 100);
+    const dataset =
+      datasets.find((d) => d.id === selectedDatasetId) ||
+      getSimulationDataset(selectedDatasetId) ||
+      defaultDataset;
+
+    const willApplyBoost =
+      applySeedBoost &&
+      cashNum < MAX_STARTING_CASH_USD &&
+      (loadAuraState(storageScope).replayBoosts ?? 0) > 0;
+    const finalCashDollars = willApplyBoost
+      ? Math.min(MAX_STARTING_CASH_USD, cashNum + 2500)
+      : cashNum;
+
+    const initialCashCents = Math.round(finalCashDollars * 100);
 
     setIsCreating(true);
     try {
@@ -1039,6 +1309,13 @@ export function SimulationView({
         initial_cash: initialCashCents,
       });
 
+      if (willApplyBoost) {
+        const boostResult = consumeReplayBoost(storageScope);
+        if (boostResult.consumed) {
+          setAuraState(boostResult.updatedState);
+        }
+      }
+
       setSimulations((prev) => [created, ...prev]);
       setActiveSimulationId(created.id);
       setCashCents(initialCashCents);
@@ -1047,16 +1324,19 @@ export function SimulationView({
       setPredictions(0);
       setCorrectPredictions(0);
       setStreak(0);
+      setWager(0);
+      setAlphaAwardedNotice(null);
       resetArcadeFeedback();
       setTradeValidationError(null);
       setTradeSuccessNotice(null);
       setShowCreateModal(false);
+      setApplySeedBoost(false);
       setStartingCashInput(DEFAULT_STARTING_CASH_USD.toString());
 
       if (onSimulationChange) {
         onSimulationChange(created);
       }
-      setAnnouncement(`Created new simulation ${created.id} with ${formatUSD(cashNum)} starting cash.`);
+      setAnnouncement(`Created new simulation ${created.id} with ${formatUSD(finalCashDollars)} starting cash.`);
     } catch (err: unknown) {
       if (err instanceof ApiError) {
         setCashValidationError(err.message);
@@ -1084,6 +1364,28 @@ export function SimulationView({
   const totalReturnDollars = totalEquityDollars - initialCashDollars;
   const totalReturnPct =
     initialCashDollars > 0 ? (totalReturnDollars / initialCashDollars) * 100 : 0;
+
+  const spyBenchmark = useMemo(
+    () =>
+      computeSpyBenchmark({
+        ...activeSimulation,
+      }),
+    [activeSimulation]
+  );
+  const alphaDiffDollars = totalEquityDollars - spyBenchmark.benchmarkValueDollars;
+  const isBeatingSp500 = totalEquityDollars > spyBenchmark.benchmarkValueDollars;
+  const hasAlphaAward = Boolean(
+    alphaAwardedNotice ||
+      auraState.learningAwards?.[`sim-alpha:${activeSimulation.id}`]
+  );
+
+  useEffect(() => {
+    if (activeSimulation.status === 'completed' && totalEquityDollars > spyBenchmark.benchmarkValueDollars) {
+      maybeAwardAlphaTrophy(activeSimulation, totalEquityDollars);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSimulation.id, activeSimulation.status, totalEquityDollars, spyBenchmark.benchmarkValueDollars]);
+
   const completionRank =
     totalReturnPct >= 5
       ? { grade: 'S', label: 'Market Legend', badgeClass: 'bg-[#dbfb84] text-[#242042] border-[#a9cf42]' }
@@ -1325,7 +1627,14 @@ export function SimulationView({
             Market replay
           </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            data-testid="active-era-badge"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-black bg-[#f3effa] border border-[#dfd5f8] text-[#4f32a9]"
+          >
+            <span aria-hidden="true">{activeEraPreset.icon}</span>
+            <span>{activeEraPreset.name}</span>
+          </span>
           <span className="fw-meta">
             Day {activeSessionIndex + 1} of {totalCalendarSessions} · {activeSimulation.current_session}
           </span>
@@ -1496,6 +1805,22 @@ export function SimulationView({
               <span>{streak} Streak</span>
             </div>
 
+            <div
+              data-testid="hud-sp500-pill"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl border text-xs font-black ${
+                alphaDiffDollars >= 0
+                  ? 'bg-[#eefbe5] border-[#9fd884] text-[#1f4d28]'
+                  : 'bg-[#fff0eb] border-[#f4b6a2] text-[#8d2c1b]'
+              }`}
+            >
+              <span>vs. S&amp;P 500:</span>
+              <span className="font-mono">
+                {alphaDiffDollars >= 0
+                  ? `+${formatUSD(alphaDiffDollars)} ahead 🏆`
+                  : `-${formatUSD(Math.abs(alphaDiffDollars))} behind`}
+              </span>
+            </div>
+
             {predictions > 0 && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#f8f7fc] border border-[#e5ddf8] text-xs font-bold text-[#615d76]">
                 <span>⭐ {correctPredictions}/{predictions} calls right</span>
@@ -1558,11 +1883,119 @@ export function SimulationView({
       {showCreateModal && (
         <Card
           title="Start a New Practice Run"
-          subtitle="Pick your starting virtual cash and jump right in"
+          subtitle="Pick a historical market era, starting cash, and optional power-ups"
           className="fw-panel bg-[#fbfaff] border-2 border-[#dfd5f8] !rounded-3xl"
           data-testid="create-simulation-panel"
         >
           <form onSubmit={handleCreateSimulation} className="space-y-4">
+            {/* Historical Market Eras Selector */}
+            <div className="space-y-2" data-testid="era-selector">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-black text-[#222038]">
+                  ⏳ Choose Market Era
+                </span>
+                <span className="text-[11px] font-bold text-[#4f32a9]">
+                  ⚡ Balance: {auraState.points.toLocaleString()} Aura
+                </span>
+              </div>
+
+              {eraFeedback && (
+                <div
+                  role="status"
+                  data-testid="era-feedback-banner"
+                  className={`p-2.5 rounded-xl text-xs font-bold border ${
+                    eraFeedback.type === 'success'
+                      ? 'bg-[#eefbe5] border-[#9fd884] text-[#225129]'
+                      : 'bg-[#fff0eb] border-[#f4b6a2] text-[#8d2c1b]'
+                  }`}
+                >
+                  {eraFeedback.text}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {REPLAY_ERA_PRESETS.map((era) => {
+                  const unlocked =
+                    era.isFreeDefault || (auraState.unlockedEras ?? []).includes(era.id);
+                  const isSelected = selectedDatasetId === era.datasetId;
+                  const canAfford = auraState.points >= era.costAura;
+
+                  return (
+                    <div
+                      key={era.id}
+                      data-testid={`era-card-${era.id}`}
+                      className={`rounded-2xl border-2 p-3 transition-all flex flex-col justify-between gap-2 ${
+                        isSelected && unlocked
+                          ? 'border-[#5637ca] bg-[#f3effa] shadow-sm'
+                          : unlocked
+                          ? 'border-[#e5ddf8] bg-white hover:border-[#c3b1f5]'
+                          : 'border-dashed border-[#d9d0e9] bg-[#f8f7fc]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2">
+                          <span className="text-xl leading-none" aria-hidden="true">
+                            {era.icon}
+                          </span>
+                          <div>
+                            <p className="text-xs font-black text-[#222038]">{era.name}</p>
+                            <p className="text-[11px] text-[#615d76] leading-snug">{era.tagline}</p>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                            era.isFreeDefault
+                              ? 'bg-[#eefbe5] text-[#225129]'
+                              : unlocked
+                              ? 'bg-[#eee6ff] text-[#4f32a9]'
+                              : 'bg-[#fff7d6] text-[#7a5200]'
+                          }`}
+                        >
+                          {era.isFreeDefault ? 'Free' : unlocked ? 'Unlocked ✓' : `🔒 ${era.costAura} Aura`}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[10px] font-mono text-[#615d76]">
+                          {era.dataset.session_dates[0]} →{' '}
+                          {era.dataset.session_dates[era.dataset.session_dates.length - 1]}
+                        </span>
+                        {unlocked ? (
+                          <button
+                            type="button"
+                            data-testid={`select-era-${era.id}`}
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedDatasetId(era.datasetId)}
+                            className={`px-3 py-1 rounded-xl text-[11px] font-black transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#5637ca] text-white'
+                                : 'bg-[#f4f0ff] text-[#4f32a9] hover:bg-[#e7deff]'
+                            }`}
+                          >
+                            {isSelected ? 'Selected ✓' : 'Select Era'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`unlock-era-${era.id}`}
+                            disabled={!canAfford}
+                            onClick={() => handleUnlockEra(era)}
+                            className={`px-3 py-1 rounded-xl text-[11px] font-black transition-colors ${
+                              canAfford
+                                ? 'bg-[#ffc800] hover:bg-[#ffd533] text-[#242042] cursor-pointer shadow-sm'
+                                : 'bg-[#e8e4f1] text-[#615d76] cursor-not-allowed'
+                            }`}
+                          >
+                            Unlock for {era.costAura} Aura
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label
@@ -1577,9 +2010,11 @@ export function SimulationView({
                   onChange={(e) => setSelectedDatasetId(e.target.value)}
                   className="w-full rounded-xl border border-[#d9d0e9] bg-white px-3 py-2.5 text-sm text-[#222038] shadow-sm focus:border-[#5637ca] focus:outline-none"
                 >
-                  {datasets.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.label} ({d.synthetic ? 'Practice Data' : 'Real Market'})
+                  {REPLAY_ERA_PRESETS.filter(
+                    (era) => era.isFreeDefault || (auraState.unlockedEras ?? []).includes(era.id)
+                  ).map((era) => (
+                    <option key={era.datasetId} value={era.datasetId}>
+                      {era.dataset.label} ({era.dataset.synthetic ? 'Practice Data' : 'Real Market'})
                     </option>
                   ))}
                 </select>
@@ -1618,6 +2053,33 @@ export function SimulationView({
                 </div>
               </div>
             </div>
+
+            {(auraState.replayBoosts ?? 0) > 0 && (
+              <label
+                data-testid="seed-boost-card"
+                className={`flex items-center justify-between gap-3 p-3 rounded-2xl border-2 cursor-pointer transition-colors ${
+                  applySeedBoost
+                    ? 'bg-[#eefbe5] border-[#58cc02] text-[#1e4620]'
+                    : 'bg-white border-[#dfd5f8] text-[#222038] hover:border-[#b39ef5]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    data-testid="seed-boost-toggle"
+                    checked={applySeedBoost}
+                    onChange={(e) => setApplySeedBoost(e.target.checked)}
+                    className="h-4 w-4 accent-[#58cc02] rounded cursor-pointer"
+                  />
+                  <span className="text-xs font-black">
+                    ⚡ Apply Seed Capital Boost (+$2,500 Cash)
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#242042] text-[#dbfb84]">
+                  {auraState.replayBoosts} available
+                </span>
+              </label>
+            )}
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[#e8e4f1]">
               <button
@@ -1672,6 +2134,26 @@ export function SimulationView({
                   Run Target: Beat {formatUSD(initialCashDollars)} —{' '}
                   {totalReturnDollars >= 0 ? 'Target hit! 🎯' : 'Almost there! Try +30 Days or Reset to beat your start.'}
                 </p>
+                <p data-testid="run-sp500-summary" className="text-xs text-[#eee6ff]/90 font-semibold">
+                  S&amp;P 500 (SPY) Benchmark: {formatUSD(spyBenchmark.benchmarkValueDollars)}{' '}
+                  <span className="font-mono">
+                    ({spyBenchmark.benchmarkReturnPct >= 0 ? '+' : ''}
+                    {spyBenchmark.benchmarkReturnPct.toFixed(2)}%)
+                  </span>{' '}
+                  —{' '}
+                  {isBeatingSp500
+                    ? `Beat S&P 500 by +${formatUSD(alphaDiffDollars)}! 🏆`
+                    : `Trailed S&P 500 by ${formatUSD(Math.abs(alphaDiffDollars))}`}
+                </p>
+                {(isBeatingSp500 || hasAlphaAward) && (
+                  <div
+                    data-testid="alpha-trophy-banner"
+                    role="status"
+                    className="mt-1.5 inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#dbfb84] text-[#242042] text-xs font-black shadow-sm"
+                  >
+                    <span>🏆 Alpha Trophy · +250 Aura Jackpot Unlocked!</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1750,6 +2232,7 @@ export function SimulationView({
             activeSession={activeSimulation.current_session}
             mode={chartMode}
             onModeChange={setChartMode}
+            chartTheme={equippedChartTheme}
           />
         </section>
 
@@ -1769,11 +2252,19 @@ export function SimulationView({
                   Predict tomorrow&apos;s move
                 </span>
               </div>
-              {predictions > 0 && (
-                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#eee6ff] text-[#4f32a9]">
-                  {correctPredictions}/{predictions} won
+              <div className="flex items-center gap-1.5">
+                <span
+                  data-testid="replay-aura-balance"
+                  className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#fff7d6] border border-[#ffd84d] text-[#7a5200]"
+                >
+                  ⚡ {auraState.points.toLocaleString()} Aura
                 </span>
-              )}
+                {predictions > 0 && (
+                  <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#eee6ff] text-[#4f32a9]">
+                    {correctPredictions}/{predictions} won
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Tuck + Speech Bubble */}
@@ -1866,6 +2357,7 @@ export function SimulationView({
                       setPrediction(value);
                       setPredictionResult('');
                       setPredictionOutcome(null);
+                      setWagerFeedback(null);
                     }}
                     className={`fw-panel fw-mission-tile transition-all ${
                       isSelected ? 'ring-2 ring-[#7c5bea] shadow-sm bg-[#faf8ff]' : ''
@@ -1884,6 +2376,71 @@ export function SimulationView({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Optional Prediction Wager Chips */}
+            <div className="space-y-2 rounded-2xl bg-[#fbfaff] border border-[#e8e4f1] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black text-[#4f32a9]">
+                  🎯 Prediction Wager
+                </span>
+                <span className="text-[10px] font-bold text-[#615d76]">
+                  {wager > 0 ? `Risking ${wager} Aura for +${wager} win` : 'Optional Aura stake'}
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label="Prediction Wager"
+                className="grid grid-cols-4 gap-1.5"
+              >
+                {WAGER_OPTIONS.map((amount) => {
+                  const isSelected = wager === amount;
+                  const isDisabled =
+                    isAdvancing ||
+                    activeSimulation.status === 'completed' ||
+                    (amount > 0 && amount > auraState.points);
+                  return (
+                    <button
+                      key={amount}
+                      type="button"
+                      data-testid={`wager-chip-${amount}`}
+                      aria-pressed={isSelected}
+                      disabled={isDisabled}
+                      onClick={() => {
+                        setWager(amount);
+                        setWagerFeedback(null);
+                      }}
+                      className={`px-2 py-1.5 rounded-xl text-[11px] font-black border transition-all ${
+                        isSelected
+                          ? 'bg-[#5637ca] border-[#3c20a3] text-white shadow-sm'
+                          : isDisabled
+                          ? 'bg-[#f3f1f8] border-[#e8e4f1] text-[#9c96b0] cursor-not-allowed opacity-60'
+                          : 'bg-white border-[#dfd5f8] text-[#4f32a9] hover:bg-[#f4f0ff] cursor-pointer'
+                      }`}
+                    >
+                      {amount === 0 ? 'Free (0)' : `${amount} Aura`}
+                    </button>
+                  );
+                })}
+              </div>
+              {wager > 0 && prediction === undefined && (
+                <p className="text-[10px] font-bold text-[#5637ca]">
+                  Pick Higher ▲, Flat, or Lower ▼ to lock in your {wager} Aura wager!
+                </p>
+              )}
+              {wagerFeedback && (
+                <div
+                  role="status"
+                  data-testid="wager-feedback-banner"
+                  className={`rounded-xl border px-3 py-2 text-xs font-black animate-scaleUp ${
+                    wagerFeedback.type === 'win'
+                      ? 'bg-[#d7ffb8] border-[#58cc02] text-[#1e4620]'
+                      : 'bg-[#fff0eb] border-[#f4b6a2] text-[#8d2c1b]'
+                  }`}
+                >
+                  {wagerFeedback.text}
+                </div>
+              )}
             </div>
 
             {/* Step 4: Next Day & Skip 5 Days Buttons */}

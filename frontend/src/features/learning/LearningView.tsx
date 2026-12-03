@@ -9,7 +9,7 @@ import { TabOverviewModal } from '../../components/common/TabOverviewModal';
 import { questTracker } from '../gamification/questTrackerService';
 import { soundFx } from '../gamification/soundFxService';
 import { triggerConfetti } from '../../components/common/CelebrationConfetti';
-import { loadAuraState, syncLearningAwards } from '../aura/auraService';
+import { computeTier, loadAuraState, saveAuraState, syncLearningAwards, upgradeLearningAward } from '../aura/auraService';
 import type { AuraState } from '../aura/auraTypes';
 import { NotificationContext } from '../notifications/NotificationContext';
 import { isRecord, readPractice, useStoredPractice } from '../practiceStorage';
@@ -1154,6 +1154,29 @@ interface QuizAuraBreakdown {
   totalAdded: number;
   beforePoints: number;
   afterPoints: number;
+  comboBadgeText?: string;
+}
+
+function computeQuizComboStreak(
+  questions: Quiz['questions'],
+  feedback: QuizAttemptResponse['feedback']
+): { maxStreak: number; bonusAura: number; totalQuestions: number } {
+  const feedbackById = new Map(feedback.map((f) => [f.question_id, f.correct]));
+  let current = 0;
+  let maxStreak = 0;
+  for (const q of questions) {
+    if (feedbackById.get(q.id)) {
+      current += 1;
+      if (current > maxStreak) {
+        maxStreak = current;
+      }
+    } else {
+      current = 0;
+    }
+  }
+  const bonusAura =
+    maxStreak >= 4 ? 100 : maxStreak === 3 ? 50 : maxStreak === 2 ? 25 : 0;
+  return { maxStreak, bonusAura, totalQuestions: questions.length };
 }
 
 /**
@@ -1163,7 +1186,8 @@ interface QuizAuraBreakdown {
 function computeQuizAuraBreakdown(
   beforeAura: AuraState,
   afterAura: AuraState,
-  topicId: string
+  topicId: string,
+  comboInfo?: { maxStreak: number; totalQuestions: number }
 ): QuizAuraBreakdown {
   const totalAdded = Math.max(0, afterAura.points - beforeAura.points);
   const items: AuraBreakdownItem[] = [];
@@ -1179,6 +1203,41 @@ function computeQuizAuraBreakdown(
       id: 'quiz-base',
       label: 'Base Quiz Mastery',
       amount: baseQuizAward,
+    });
+  }
+
+  const comboAwardKey = `lesson-combo:${topicId}`;
+  const beforeComboAward = beforeAura.learningAwards?.[comboAwardKey] ?? 0;
+  const afterComboAward = afterAura.learningAwards?.[comboAwardKey] ?? 0;
+  const comboDelta = Math.max(0, afterComboAward - beforeComboAward);
+  let comboBadgeText: string | undefined;
+  if (comboDelta > 0) {
+    const streakNum =
+      comboInfo?.maxStreak ?? (afterComboAward >= 100 ? 4 : afterComboAward >= 50 ? 3 : 2);
+    const totalNum = comboInfo?.totalQuestions ?? 4;
+    const isUpgrade = beforeComboAward > 0;
+    const label = isUpgrade
+      ? `🔥 Quiz Hot Streak Combo Upgrade (${streakNum}/${totalNum})`
+      : `🔥 Quiz Hot Streak Combo (${streakNum}/${totalNum})`;
+    comboBadgeText = `${label}: +${comboDelta} Aura`;
+    items.push({
+      id: 'quiz-combo',
+      label,
+      amount: comboDelta,
+    });
+  }
+
+  const masteryChestKey = 'learning-mastery-chest';
+  const hadMasteryChest = Object.prototype.hasOwnProperty.call(
+    beforeAura.learningAwards ?? {},
+    masteryChestKey
+  );
+  const masteryChestAward = afterAura.learningAwards?.[masteryChestKey] ?? 0;
+  if (!hadMasteryChest && masteryChestAward > 0) {
+    items.push({
+      id: 'mastery-chest',
+      label: '👑 Mastery Crown Chest (5/5 Units)',
+      amount: masteryChestAward,
     });
   }
 
@@ -1234,6 +1293,7 @@ function computeQuizAuraBreakdown(
     totalAdded,
     beforePoints: beforeAura.points,
     afterPoints: afterAura.points,
+    comboBadgeText,
   };
 }
 
@@ -1273,6 +1333,21 @@ export function LearningView({
 
   // Hint expansion tracking per question id
   const [openHints, setOpenHints] = useState<Record<string, boolean>>({});
+
+  // Boss stage gate & Aura state sync
+  const [auraState, setAuraState] = useState<AuraState>(() => loadAuraState(storageScope));
+  const [showBossUnlockCard, setShowBossUnlockCard] = useState<boolean>(false);
+  const [bossUnlockNotice, setBossUnlockNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAuraState(loadAuraState(storageScope));
+    if (typeof window === 'undefined') return;
+    const handleStorage = () => {
+      setAuraState(loadAuraState(storageScope));
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [storageScope]);
 
   // Active quiz state for current topic
   const [activeQuizIdx, setActiveQuizIdx] = useState<number>(0);
@@ -1340,7 +1415,35 @@ export function LearningView({
   const bridgeChallenge = BRIDGE_CHALLENGES[normalizedSelectedId] || BRIDGE_CHALLENGES['cd-basics'];
   const bridgeCompleted = bridgeSelected === bridgeChallenge.correctIndex;
 
-  const completedCount = Object.values(progressMap).filter((p) => p.completed).length;
+  const completedCount = LESSON_SUMMARIES.filter((t) => progressMap[t.id]?.completed).length;
+  const allUnitsMastered = completedCount === LESSON_SUMMARIES.length;
+  const masteryChestClaimed = Object.prototype.hasOwnProperty.call(
+    auraState.learningAwards ?? {},
+    'learning-mastery-chest'
+  );
+  const initialNormalizedTopic = initialTopicId ? normalizeTopicId(initialTopicId) : null;
+  const isOptionsUnlocked =
+    initialNormalizedTopic === 'options-intro' ||
+    Boolean(progressMap['stock-basics']?.completed) ||
+    Boolean(progressMap['etf-basics']?.completed) ||
+    Boolean(auraState.learningAwards?.['unlock-early:options-intro']);
+
+  useEffect(() => {
+    if (!allUnitsMastered) return;
+    const currentAura = loadAuraState(storageScope);
+    const awarded = syncLearningAwards(
+      currentAura,
+      { 'learning-mastery-chest': 300 },
+      storageScope
+    );
+    if (awarded !== currentAura) {
+      setAuraState(awarded);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('storage'));
+      }
+    }
+  }, [allUnitsMastered, storageScope]);
+
   const girlMission = GIRL_MISSIONS[normalizedSelectedId] || GIRL_MISSIONS['cd-basics'];
   const defaultTuckLine =
     (storyCards[0]?.tuckSays) ||
@@ -1352,6 +1455,8 @@ export function LearningView({
   const handleSelectTopic = (topicId: string) => {
     const nextTopic = normalizeTopicId(topicId);
     soundFx.playTactileClick();
+    setShowBossUnlockCard(false);
+    setBossUnlockNotice(null);
     setSelectedTopicId(nextTopic);
     setActiveStage('story');
     setActiveCardIdx(0);
@@ -1368,6 +1473,43 @@ export function LearningView({
     setQuizAuraBreakdown(null);
     setOpenHints({});
     setTuckSpeechOverride(null);
+  };
+
+  const handleUnlockOptionsEarly = () => {
+    const currentAura = loadAuraState(storageScope);
+    if (currentAura.points < 150) {
+      soundFx.playFailureBuzzer();
+      setBossUnlockNotice(
+        `You need ${(150 - currentAura.points).toLocaleString()} more Aura to unlock early (current balance: ${currentAura.points.toLocaleString()} Aura). Pass Stocks/ETFs or answer Quick Checks!`
+      );
+      return;
+    }
+
+    const nextPoints = currentAura.points - 150;
+    const tierInfo = computeTier(nextPoints);
+    const updatedState: AuraState = {
+      ...currentAura,
+      points: nextPoints,
+      tier: tierInfo.tier,
+      level: tierInfo.level,
+      nextTierPoints: tierInfo.nextTierPoints,
+      learningAwards: {
+        ...(currentAura.learningAwards ?? {}),
+        'unlock-early:options-intro': 1,
+      },
+    };
+    saveAuraState(updatedState, storageScope);
+    setAuraState(updatedState);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('storage'));
+    }
+    soundFx.playLevelUpChime();
+    triggerConfetti({ particleCount: 80 });
+    handleSelectTopic('options-intro');
+    setTuckMood('celebrate');
+    setTuckSpeechOverride(
+      'Tuck says: Boss Stage unlocked early! Welcome to the Options Primer! ⏳🔓'
+    );
   };
 
   const handleSelectCard = (idx: number) => {
@@ -1553,21 +1695,41 @@ export function LearningView({
         soundFx.playSuccessChord();
         triggerConfetti({ particleCount: 95 });
         setTuckMood('celebrate');
-        const beforeAura = loadAuraState(storageScope);
-        const awarded = syncLearningAwards(
-          beforeAura,
-          { [`lesson-quiz:${normalizedSelectedId}`]: 150 },
-          storageScope
+        const willCompleteAllUnits = LESSON_SUMMARIES.every((topic) =>
+          topic.id === normalizedSelectedId ? true : Boolean(progressMap[topic.id]?.completed)
         );
+        const { maxStreak, bonusAura: comboBonus, totalQuestions: quizTotal } =
+          computeQuizComboStreak(activeQuiz.questions, response.feedback);
+        const awardsToSync: Record<string, number> = {
+          [`lesson-quiz:${normalizedSelectedId}`]: 150,
+        };
+        if (willCompleteAllUnits) {
+          awardsToSync['learning-mastery-chest'] = 300;
+        }
+
+        const beforeAura = loadAuraState(storageScope);
+        let awarded = syncLearningAwards(beforeAura, awardsToSync, storageScope);
+        if (comboBonus > 0) {
+          awarded = upgradeLearningAward(
+            awarded,
+            `lesson-combo:${normalizedSelectedId}`,
+            comboBonus,
+            storageScope
+          );
+        }
         questTracker.recordQuiz(newScoreNum, storageScope);
         const afterAura = loadAuraState(storageScope);
+        setAuraState(afterAura);
         if (
           (awarded !== beforeAura || afterAura.points !== beforeAura.points) &&
           typeof window !== 'undefined'
         ) {
           window.dispatchEvent(new Event('storage'));
         }
-        const breakdown = computeQuizAuraBreakdown(beforeAura, afterAura, normalizedSelectedId);
+        const breakdown = computeQuizAuraBreakdown(beforeAura, afterAura, normalizedSelectedId, {
+          maxStreak,
+          totalQuestions: quizTotal,
+        });
         setQuizAuraBreakdown(breakdown);
 
         if (breakdown.totalAdded > 0) {
@@ -1681,11 +1843,68 @@ export function LearningView({
         </div>
       </header>
 
+      {/* Mastery Crown Chest Progress Indicator */}
+      <div
+        data-testid="mastery-crown-chest"
+        className={`fw-panel px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          masteryChestClaimed || allUnitsMastered
+            ? 'bg-gradient-to-r from-[#fffbeb] to-[#f4fde8] border-[#d6c26b]'
+            : 'bg-[#faf8ff] border-[#dfd5f8]'
+        }`}
+      >
+        <div className="flex items-center gap-3">
+          <span
+            className={`w-9 h-9 rounded-xl grid place-items-center text-lg shrink-0 ${
+              masteryChestClaimed || allUnitsMastered
+                ? 'bg-[#fef3c7] border border-[#f59e0b]'
+                : 'bg-[#eee6ff] border border-[#d5c6f7]'
+            }`}
+            aria-hidden="true"
+          >
+            👑
+          </span>
+          <div>
+            <p className="text-xs sm:text-sm font-black text-[#17122e]">
+              {masteryChestClaimed || allUnitsMastered
+                ? `👑 ${completedCount} / ${LESSON_SUMMARIES.length} Units Mastered · +300 Mastery Chest Claimed! ✓`
+                : `${completedCount} / ${LESSON_SUMMARIES.length} Units Mastered -> +300 Mastery Chest!`}
+            </p>
+            <p className="text-[11px] text-[#615d76]">
+              {masteryChestClaimed || allUnitsMastered
+                ? 'All 5 curriculum quizzes passed — bonus +300 Aura unlocked!'
+                : 'Pass all 5 unit quizzes (80%+) to unlock the +300 Aura Mastery Crown Chest.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 sm:min-w-[190px]">
+          <div
+            className="flex-1 h-2.5 rounded-full bg-[#e8e4f1] overflow-hidden"
+            role="progressbar"
+            aria-label="Mastery Crown Chest progress"
+            aria-valuenow={completedCount}
+            aria-valuemin={0}
+            aria-valuemax={LESSON_SUMMARIES.length}
+          >
+            <div
+              className="h-full rounded-full transition-all duration-300 bg-gradient-to-r from-[#7c5bea] to-[#1a7a3f]"
+              style={{ width: `${Math.round((completedCount / LESSON_SUMMARIES.length) * 100)}%` }}
+            />
+          </div>
+          <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] border border-[#fcd34d] tabular-nums shrink-0">
+            {masteryChestClaimed || allUnitsMastered ? '✓ +300 Aura' : '+300 Aura'}
+          </span>
+        </div>
+      </div>
+
       {/* Mission Grid: 5 Topics matching the 3-column Mission Map */}
       <nav aria-label="Topics Navigation">
         <ol className="fw-mission-grid" role="list">
           {LESSON_SUMMARIES.map((topic: LessonSummary, idx: number) => {
-            const isSelected = selectedTopicId !== null && topic.id === normalizedSelectedId;
+            const isLockedBoss = topic.id === 'options-intro' && !isOptionsUnlocked;
+            const isSelected =
+              !showBossUnlockCard && selectedTopicId !== null && topic.id === normalizedSelectedId;
+            const isBossOpen = isLockedBoss && showBossUnlockCard;
             const isDone = progressMap[topic.id]?.completed;
             const visual = TOPIC_VISUALS[topic.id] || { icon: '◈', tone: 'fw-lavender' };
 
@@ -1694,27 +1913,49 @@ export function LearningView({
                 <button
                   type="button"
                   onClick={() => {
+                    if (isLockedBoss) {
+                      soundFx.playTactileClick();
+                      setBossUnlockNotice(null);
+                      setShowBossUnlockCard(true);
+                      return;
+                    }
                     handleSelectTopic(topic.id);
                     topicHeading.current?.focus({ preventScroll: true });
                     topicHeading.current?.scrollIntoView?.({ block: 'center' });
                   }}
                   aria-current={isSelected ? 'page' : undefined}
+                  data-locked={isLockedBoss ? 'true' : undefined}
                   className={`fw-panel fw-mission-tile transition-all ${
-                    isSelected ? 'ring-2 ring-[#7c5bea] shadow-sm bg-[#faf8ff]' : ''
+                    isSelected || isBossOpen
+                      ? 'ring-2 ring-[#7c5bea] shadow-sm bg-[#faf8ff]'
+                      : isLockedBoss
+                        ? 'bg-[#faf7ff] border-[#d8cdf5]'
+                        : ''
                   }`}
                 >
                   <span className={`fw-tile ${visual.tone}`} aria-hidden="true">
-                    {visual.icon}
+                    {isLockedBoss ? '🔒' : visual.icon}
                   </span>
                   <span className="fw-mission-copy">
-                    <small>Unit {idx + 1} · {topic.topic}</small>
+                    <small>
+                      Unit {idx + 1} · {topic.topic}
+                      {isLockedBoss ? ' · Boss Stage' : ''}
+                    </small>
                     <strong>{topic.title}</strong>
                   </span>
                   <span
                     className="fw-mission-indicator"
-                    aria-label={isDone ? 'Completed' : isSelected ? 'Active' : undefined}
+                    aria-label={
+                      isLockedBoss
+                        ? 'Locked Boss Stage'
+                        : isDone
+                          ? 'Completed'
+                          : isSelected
+                            ? 'Active'
+                            : undefined
+                    }
                   >
-                    {isDone ? '✓' : <span aria-hidden="true">▶</span>}
+                    {isLockedBoss ? '🔒' : isDone ? '✓' : <span aria-hidden="true">▶</span>}
                   </span>
                 </button>
               </li>
@@ -1723,7 +1964,80 @@ export function LearningView({
         </ol>
       </nav>
 
-      {!selectedTopicId ? (
+      {showBossUnlockCard && !isOptionsUnlocked ? (
+        <section
+          data-testid="boss-stage-unlock-card"
+          aria-label="Boss Stage Unlock Gate"
+          className="animate-fadeIn fw-panel p-6 sm:p-8 space-y-5 bg-gradient-to-br from-[#faf7ff] via-[#fffdf7] to-[#f4effe] border-2 border-[#c8b6f7]"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <span className="fw-tile fw-peach text-2xl" aria-hidden="true">🔒</span>
+              <div>
+                <span className="fw-kicker text-[#5637ca]">Unit 5 · Boss Stage</span>
+                <h2 className="text-xl sm:text-2xl font-black text-[#17122e] tracking-tight">
+                  Options Primer (Educational Only)
+                </h2>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playTactileClick();
+                setShowBossUnlockCard(false);
+                setBossUnlockNotice(null);
+              }}
+              className="fw-quiet text-xs"
+            >
+              ← Back
+            </button>
+          </div>
+
+          <p className="text-sm sm:text-base font-bold text-[#222038] leading-relaxed">
+            🔒 Boss Stage Locked — Pass Introduction to Stocks or ETFs to unlock Free, OR unlock early for 150 Aura!
+          </p>
+
+          <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-white border border-[#dfd5f8]">
+            <div className="w-10 h-10 rounded-full bg-[#faf8ff] border border-[#dfd5f8] grid place-items-center p-1 shrink-0">
+              <Tuck className="w-full h-full object-contain" />
+            </div>
+            <p className="text-xs sm:text-sm text-[#4b4563] font-medium">
+              Options are advanced derivatives! Master <strong>Stocks</strong> or <strong>ETFs</strong> first to unlock this Boss Stage for free — or spend <strong>150 Aura</strong> from your balance ({auraState.points.toLocaleString()} Aura available) for instant early access.
+            </p>
+          </div>
+
+          {bossUnlockNotice && (
+            <div
+              role="status"
+              data-testid="boss-unlock-notice"
+              className="fw-feedback fw-peach text-xs font-bold animate-scaleUp"
+            >
+              ⚠️ {bossUnlockNotice}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                handleSelectTopic('stock-basics');
+                topicHeading.current?.focus({ preventScroll: true });
+                topicHeading.current?.scrollIntoView?.({ block: 'center' });
+              }}
+              className={FW_QUIET}
+            >
+              📈 Jump to Stocks
+            </button>
+            <button
+              type="button"
+              onClick={handleUnlockOptionsEarly}
+              className={FW_BUTTON}
+            >
+              ⚡ Unlock Early (150 Aura)
+            </button>
+          </div>
+        </section>
+      ) : !selectedTopicId ? (
         <section
           aria-label="Topic Selection Guide"
           className="fw-panel p-6 sm:p-8 flex flex-col sm:flex-row items-center gap-5 bg-gradient-to-r from-[#faf8ff] to-[#f4fde8]"
@@ -2013,7 +2327,24 @@ export function LearningView({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid="quiz-combo-potential"
+                        className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#fff4e5] border border-[#ffd8a8] text-[#9c4221]"
+                      >
+                        🔥 Combo Bonus Potential:{' '}
+                        {attemptResult
+                          ? quizAuraBreakdown?.comboBadgeText || '2x +25 · 3x +50 · 4/4 +100 Aura'
+                          : answeredCount === 0
+                            ? 'Up to +100 Aura (2x +25 · 3x +50 · 4/4 +100)'
+                            : answeredCount === 1
+                              ? '1/4 Answered · Up to +100 Aura'
+                              : answeredCount === 2
+                                ? '2+ Streak Eligible (+25 to +100 Aura)'
+                                : answeredCount === 3
+                                  ? '3+ Streak Eligible (+50 to +100 Aura)'
+                                  : '4/4 Flawless Eligible (+100 Aura!)'}
+                      </span>
                       <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#eee6ff] text-[#4f32a9]">
                         Pass: 80%
                       </span>
@@ -2099,6 +2430,14 @@ export function LearningView({
                               {quizAuraBreakdown.afterPoints.toLocaleString()} Aura
                             </span>
                           </div>
+                          {quizAuraBreakdown.comboBadgeText && (
+                            <div
+                              data-testid="quiz-combo-badge"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fff4e5] border border-[#ffd8a8] text-[#9c4221] text-xs font-black"
+                            >
+                              {quizAuraBreakdown.comboBadgeText}
+                            </div>
+                          )}
                           <ul className="space-y-1.5 text-xs">
                             {quizAuraBreakdown.items.map((item) => (
                               <li

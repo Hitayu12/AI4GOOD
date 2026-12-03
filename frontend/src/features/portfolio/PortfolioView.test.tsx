@@ -469,4 +469,36 @@ describe('PortfolioView Component — Portfolio & Performance View', () => {
     expect(screen.getByTestId('shock-survival-score')).toHaveTextContent('Survival Score: 60%');
     expect(screen.getByTestId('shock-tuck-reaction')).toHaveTextContent(/Big drop alert/i);
   });
+
+  // Test 13: Single-asset shock calculation falls back to shares * market_price when market_value is missing or zero
+  it('13. uses shares * market_price fallback in single-asset shock calculation when market_value is zero', () => {
+    const positions: Position[] = [
+      {
+        symbol: 'AAPL',
+        quantity: 5,
+        cost_basis: '180.00',
+        market_price: '200.00',
+        market_value: '0.00',
+        unrealized_pnl: '100.00',
+      },
+    ];
+
+    render(
+      <PortfolioView
+        initialCash={1000}
+        cash="0.00"
+        positions={positions}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText(/Where does the drop happen\?/i), {
+      target: { value: 'AAPL' },
+    });
+    fireEvent.change(screen.getByLabelText(/Simulated drop:/i), {
+      target: { value: '40' },
+    });
+
+    // Fallback value = 5 * 200 = $1,000; 40% shock => $600 survival (60%)
+    expect(screen.getByTestId('shock-survival-score')).toHaveTextContent('Survival Score: 60%');
+  });
 });

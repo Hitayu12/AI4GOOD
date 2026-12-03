@@ -5,8 +5,18 @@ import { SimulationService } from './simulationService';
 import {
   FIXTURE_DATASET_ID,
   INITIAL_SIMULATION_FIXTURE,
+  REPLAY_ERA_PRESETS,
+  filterVisibleMarketData,
 } from './simulationFixtures';
 import { Simulation } from './simulationTypes';
+import { loadAuraState, saveAuraState } from '../aura/auraService';
+
+function localTodayISO(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+}
 
 describe('SimulationView Component', () => {
   // Test 1: Dataset metadata and limitation disclosure render properly
@@ -577,5 +587,301 @@ describe('SimulationView Component', () => {
 
     expect(screen.getByTestId('completion-rank-badge')).toHaveTextContent(/Rank B/i);
     expect(screen.getByTestId('run-target-summary')).toHaveTextContent(/Run Target:/i);
+  });
+
+  // Pillar 1 & 2 Test 22: Aura wager win/loss updates points and disables unaffordable chips
+  it('22. settles Aura prediction wagers on advance, disables unaffordable chips, and resets wager if balance drops', async () => {
+    localStorage.clear();
+    const scope = 'test-aura-wager';
+    const baseAura = loadAuraState(scope);
+    const today = localTodayISO();
+    saveAuraState(
+      {
+        ...baseAura,
+        points: 60,
+        quests: baseAura.quests.map((q) =>
+          q.id === 'quest-sim' ? { ...q, completed: true, lastCompletedDate: today } : q
+        ),
+      },
+      scope
+    );
+
+    const service = new SimulationService();
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    // 100 Aura chip exceeds 60 Aura balance -> disabled
+    expect(screen.getByTestId('wager-chip-100')).toBeDisabled();
+    expect(screen.getByTestId('wager-chip-50')).not.toBeDisabled();
+    expect(screen.getByTestId('replay-aura-balance')).toHaveTextContent('60 Aura');
+
+    // Wager 50 Aura on AAPL Lower (2024-01-02 184.53 -> 2024-01-03 183.15: win!)
+    fireEvent.click(screen.getByTestId('wager-chip-50'));
+    fireEvent.click(screen.getByRole('button', { name: /Lower/i }));
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('wager-feedback-banner')).toHaveTextContent(/Won \+50 Aura from wager!/i);
+    });
+    expect(loadAuraState(scope).points).toBe(110);
+    expect(screen.getByTestId('replay-aura-balance')).toHaveTextContent('110 Aura');
+
+    // Now 100 Aura chip is affordable! Wager 100 Aura on AAPL Higher (2024-01-03 183.15 -> 2024-01-04 180.82: loss!)
+    expect(screen.getByTestId('wager-chip-100')).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId('wager-chip-100'));
+    fireEvent.click(screen.getByRole('button', { name: /Higher/i }));
+    fireEvent.click(screen.getByTestId('advance-session-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('wager-feedback-banner')).toHaveTextContent(/Lost 100 Aura on call/i);
+    });
+    expect(loadAuraState(scope).points).toBe(10);
+    // Wager resets safely to Free (0) and paid chips are disabled
+    expect(screen.getByTestId('wager-chip-0')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('wager-chip-25')).toBeDisabled();
+    expect(screen.getByTestId('wager-chip-50')).toBeDisabled();
+    expect(screen.getByTestId('wager-chip-100')).toBeDisabled();
+  });
+
+  // Pillar 1 & 2 Test 23: Unlockable historical market eras lock/unlock flow and zero-lookahead
+  it('23. supports unlocking historical eras in Start New Run and enforces zero-lookahead for era runs', async () => {
+    localStorage.clear();
+    const scope = 'test-era-unlock';
+    const baseAura = loadAuraState(scope);
+    saveAuraState({ ...baseAura, points: 500, unlockedEras: [] }, scope);
+
+    expect(REPLAY_ERA_PRESETS.map((e) => e.id)).toEqual([
+      FIXTURE_DATASET_ID,
+      'era-2020-crash',
+      'era-2021-meme',
+      'era-2022-bear',
+    ]);
+
+    const service = new SimulationService();
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    fireEvent.click(screen.getByTestId('toggle-create-sim-btn'));
+    expect(screen.getByTestId('era-selector')).toBeInTheDocument();
+
+    // 2020 Crash (450 Aura) can be unlocked; 2021 Meme (600 Aura) is disabled
+    const unlock2020Btn = screen.getByTestId('unlock-era-era-2020-crash');
+    expect(unlock2020Btn).toHaveTextContent('Unlock for 450 Aura');
+    expect(unlock2020Btn).not.toBeDisabled();
+    expect(screen.getByTestId('unlock-era-era-2021-meme')).toBeDisabled();
+
+    // Unlock 2020 COVID Crash & Bounce
+    fireEvent.click(unlock2020Btn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('era-feedback-banner')).toHaveTextContent(/Unlocked.*2020 COVID Crash & Bounce/i);
+    });
+    expect(loadAuraState(scope).points).toBe(50);
+    expect(loadAuraState(scope).unlockedEras).toContain('era-2020-crash');
+    expect(screen.getByTestId('select-era-era-2020-crash')).toHaveAttribute('aria-pressed', 'true');
+
+    // Start the unlocked 2020 Crash run
+    fireEvent.click(screen.getByTestId('submit-create-sim-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2020-03-18');
+    });
+    expect(screen.getByTestId('active-era-badge')).toHaveTextContent(/2020 COVID Crash & Bounce/i);
+
+    // Zero-lookahead check: only 2020-03-18 bar is visible initially
+    const visibleSpyBars = filterVisibleMarketData('SPY', '2020-03-18', 'era-2020-crash');
+    expect(visibleSpyBars).toHaveLength(1);
+    expect(visibleSpyBars[0].session_date).toBe('2020-03-18');
+    expect(screen.getByTestId('market-data-row-2020-03-18')).toBeInTheDocument();
+    expect(screen.queryByTestId('market-data-row-2020-03-19')).toBeNull();
+  });
+
+  // Pillar 1 & 2 Test 24: Seed Cash Boost toggle consumes boost and adds +$2,500 starting cash
+  it('24. applies Seed Capital Boost (+$2,500 Cash) and consumes one replayBoost when creating a run', async () => {
+    localStorage.clear();
+    const scope = 'test-seed-boost';
+    const baseAura = loadAuraState(scope);
+    saveAuraState({ ...baseAura, replayBoosts: 2 }, scope);
+
+    const service = new SimulationService();
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    fireEvent.click(screen.getByTestId('toggle-create-sim-btn'));
+    const boostToggle = screen.getByTestId('seed-boost-toggle') as HTMLInputElement;
+    expect(boostToggle).toBeInTheDocument();
+    expect(screen.getByTestId('seed-boost-card')).toHaveTextContent(/Apply Seed Capital Boost \(\+\$2,500 Cash\)/i);
+
+    fireEvent.click(boostToggle);
+    expect(boostToggle.checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId('submit-create-sim-btn'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('create-simulation-panel')).toBeNull();
+    });
+    expect(screen.getByText(/Initial Cash: \$12,500\.00/i)).toBeInTheDocument();
+    expect(loadAuraState(scope).replayBoosts).toBe(1);
+  });
+
+  // Pillar 1 & 2 Test 25: S&P 500 benchmark HUD pill & Alpha Trophy +250 Aura Jackpot once per simulation ID
+  it('25. tracks S&P 500 benchmark and awards Alpha Trophy +250 Aura Jackpot once per simulation ID when beating SPY', async () => {
+    localStorage.clear();
+    const scope = 'test-sp500-alpha';
+    const baseAura = loadAuraState(scope);
+    const today = localTodayISO();
+    saveAuraState(
+      {
+        ...baseAura,
+        points: 100,
+        quests: baseAura.quests.map((q) =>
+          q.id === 'quest-sim' ? { ...q, completed: true, lastCompletedDate: today } : q
+        ),
+      },
+      scope
+    );
+
+    const service = new SimulationService();
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    // Buy max shares of NVDA on 2024-01-02 ($481.68 -> $522.53 on 2024-01-08, strongly beating SPY)
+    fireEvent.click(screen.getByTestId('symbol-picker-NVDA'));
+    fireEvent.click(screen.getByRole('button', { name: 'Max Buy' }));
+    fireEvent.click(screen.getByRole('button', { name: /Buy \d+ NVDA/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Close trade confirmation/i }));
+
+    const pointsBeforeSkip = loadAuraState(scope).points;
+
+    // Skip to end of run (2024-01-08)
+    fireEvent.click(screen.getByTestId('skip-5-days-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('simulation-status-badge')).toHaveTextContent('Completed');
+    });
+
+    expect(screen.getByTestId('hud-sp500-pill')).toHaveTextContent(/ahead 🏆/i);
+    expect(screen.getByTestId('run-sp500-summary')).toHaveTextContent(/S&P 500 \(SPY\) Benchmark:/i);
+    expect(screen.getByTestId('alpha-trophy-banner')).toHaveTextContent(/Alpha Trophy · \+250 Aura Jackpot/i);
+
+    const updatedAura = loadAuraState(scope);
+    expect(updatedAura.points).toBe(pointsBeforeSkip + 250);
+    expect(updatedAura.learningAwards?.[`sim-alpha:${INITIAL_SIMULATION_FIXTURE.id}`]).toBe(250);
+
+    // Resetting and completing again with the same simulation ID does not double-award
+    fireEvent.click(screen.getByRole('button', { name: /Reset Run/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('cursor-current-session')).toHaveTextContent('2024-01-02');
+    });
+    fireEvent.click(screen.getByTestId('symbol-picker-NVDA'));
+    fireEvent.click(screen.getByRole('button', { name: 'Max Buy' }));
+    fireEvent.click(screen.getByRole('button', { name: /Buy \d+ NVDA/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Close trade confirmation/i }));
+    fireEvent.click(screen.getByTestId('skip-5-days-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('simulation-status-badge')).toHaveTextContent('Completed');
+    });
+    expect(loadAuraState(scope).points).toBe(pointsBeforeSkip + 250);
+  });
+
+  // Pillar 1 & 2 Test 26: S&P 500 behind indicator when trailing SPY
+  it('26. shows trailing S&P 500 pill and withholds Alpha Trophy when Net Worth trails SPY', async () => {
+    localStorage.clear();
+    const scope = 'test-sp500-behind';
+    const service = new SimulationService();
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    // Hold 100% cash through 2024-01-08 while SPY rises from 472.65 to 474.96
+    fireEvent.click(screen.getByTestId('skip-5-days-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('simulation-status-badge')).toHaveTextContent('Completed');
+    });
+
+    expect(screen.getByTestId('hud-sp500-pill')).toHaveTextContent(/behind/i);
+    expect(screen.getByTestId('run-sp500-summary')).toHaveTextContent(/Trailed S&P 500/i);
+    expect(screen.queryByTestId('alpha-trophy-banner')).toBeNull();
+  });
+
+  // Pillar 1 & 2 Test 27: equippedChartTheme styling reflects live via storage events
+  it('27. applies equippedChartTheme styling and updates live on storage events', () => {
+    localStorage.clear();
+    const scope = 'test-chart-theme';
+    const baseAura = loadAuraState(scope);
+    saveAuraState({ ...baseAura, equippedChartTheme: 'theme-cyber-neon' }, scope);
+
+    render(<SimulationView storageScope={scope} />);
+
+    const chart = screen.getByTestId('market-replay-chart');
+    expect(chart).toHaveAttribute('data-chart-theme', 'theme-cyber-neon');
+    expect(screen.getByTestId('chart-theme-badge')).toHaveTextContent(/Cyber Neon/i);
+
+    // Switch theme in storage to theme-emerald-pro and dispatch storage event
+    saveAuraState({ ...loadAuraState(scope), equippedChartTheme: 'theme-emerald-pro' }, scope);
+    fireEvent(window, new Event('storage'));
+
+    expect(screen.getByTestId('market-replay-chart')).toHaveAttribute('data-chart-theme', 'theme-emerald-pro');
+    expect(screen.getByTestId('chart-theme-badge')).toHaveTextContent(/Wall St Emerald/i);
+  });
+
+  // Regression: Seed Cash Boost is NOT consumed when createSimulation fails or when starting cash is at max
+  it('28. preserves replayBoost if createSimulation fails or starting cash is already at MAX_STARTING_CASH_USD', async () => {
+    localStorage.clear();
+    const scope = 'test-seed-boost-race';
+    const baseAura = loadAuraState(scope);
+    saveAuraState({ ...baseAura, replayBoosts: 2 }, scope);
+
+    const service = new SimulationService();
+    const createSpy = vi
+      .spyOn(service, 'createSimulation')
+      .mockRejectedValueOnce(new Error('Network error creating simulation'));
+
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    fireEvent.click(screen.getByTestId('toggle-create-sim-btn'));
+    const boostToggle = screen.getByTestId('seed-boost-toggle') as HTMLInputElement;
+    fireEvent.click(boostToggle);
+    expect(boostToggle.checked).toBe(true);
+
+    // Failed create must NOT consume the boost
+    fireEvent.click(screen.getByTestId('submit-create-sim-btn'));
+    await waitFor(() => {
+      expect(screen.getByText(/Network error creating simulation/i)).toBeInTheDocument();
+    });
+    expect(loadAuraState(scope).replayBoosts).toBe(2);
+
+    // Max starting cash must NOT consume the boost either
+    createSpy.mockRestore();
+    fireEvent.change(screen.getByTestId('starting-cash-input'), {
+      target: { value: '1000000000' },
+    });
+    fireEvent.click(screen.getByTestId('submit-create-sim-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('create-simulation-panel')).toBeNull();
+    });
+    expect(loadAuraState(scope).replayBoosts).toBe(2);
+  });
+
+  // Regression: Reset Run clears Prediction Wager back to Free (0)
+  it('29. resets Prediction Wager to Free (0) when Reset Run is clicked', async () => {
+    localStorage.clear();
+    const scope = 'test-reset-wager';
+    const baseAura = loadAuraState(scope);
+    saveAuraState({ ...baseAura, points: 200 }, scope);
+
+    const service = new SimulationService();
+    render(<SimulationView service={service} storageScope={scope} />);
+
+    fireEvent.click(screen.getByTestId('wager-chip-100'));
+    expect(screen.getByTestId('wager-chip-100')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: /Reset Run/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('wager-chip-0')).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(screen.getByTestId('wager-chip-100')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  // Regression: filterVisibleMarketData returns [] for unknown/custom datasetId
+  it('30. filterVisibleMarketData returns [] for unknown custom datasetId instead of falling back to Jan 2024', () => {
+    expect(filterVisibleMarketData('AAPL', '2024-01-08', 'custom-nonexistent-dataset')).toEqual([]);
+    expect(filterVisibleMarketData('AAPL', '2025-06-01', 'custom-nonexistent-dataset')).toEqual([]);
   });
 });

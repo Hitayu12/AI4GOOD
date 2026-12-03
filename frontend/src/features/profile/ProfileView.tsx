@@ -1,11 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import type { AuraState } from '../aura/auraTypes';
+import type { AuraState, TuckSkinId } from '../aura/auraTypes';
 import { MISSION_POINTS, REVIEW_POINTS } from '../aura/auraService';
 import { missions, type CampaignProgress } from '../home/campaign';
 import { WEEKLY_POINTS } from '../home/WeeklyCase';
 import { DAILY_AURA } from '../home/dailyPractice';
 import { avatars, goals, profileAvatar, regions, schoolName, type StudentProfile } from './studentProfile';
 import { SchoolFields } from './SchoolFields';
+
+const TUCK_SKIN_BADGES: Record<TuckSkinId, string> = {
+  default: '🦉 Classic Tuck',
+  'tuck-shades': '🕶️ Wall Street Shades',
+  'tuck-hoodie': '🧥 Founder Hoodie',
+  'tuck-crown': '👑 Champ Crown',
+};
 
 type Props = {
   profile: StudentProfile;
@@ -23,12 +30,41 @@ export function ProfileView({ profile, aura, progress, email, onSave, onAccount,
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [copiedFlex, setCopiedFlex] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
   const avatar = profileAvatar(draft);
   const school = schoolName(profile);
   const region = regions.find(([code]) => code === profile.stateCode)?.[1];
   const complete = missions.filter(({ id }) => progress[id]);
   const badges = aura.badges.filter(({ unlocked }) => unlocked);
   const learningPoints = Object.values(aura.learningAwards ?? {}).reduce((sum, points) => sum + points, 0);
+  const displayNickname = profile.nickname || 'FutureWorth learner';
+  const schoolStateLabel = [school || 'Independent learner', region].filter(Boolean).join(' · ');
+  const skinBadgeLabel = TUCK_SKIN_BADGES[aura.equippedTuckSkin ?? 'default'];
+
+  async function handleCopyFlexSummary() {
+    const summary = [
+      `Verified FutureWorth Investor — ${displayNickname}`,
+      `Prestige Tier: ${aura.tier} (Level ${aura.level} · ${aura.points.toLocaleString()} Aura)`,
+      `School/State: ${schoolStateLabel}`,
+      `Coach Tuck Skin: ${skinBadgeLabel}`,
+      `Missions Completed: ${complete.length}/${missions.length} · Badges Unlocked: ${badges.length}/${aura.badges.length}`,
+    ].join('\n');
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setCopiedFlex(false);
+      setCopyStatus('Copy not supported here — use Print / Save instead.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopyStatus('');
+      setCopiedFlex(true);
+      setTimeout(() => setCopiedFlex(false), 3000);
+    } catch {
+      setCopiedFlex(false);
+      setCopyStatus('Copy not supported here — use Print / Save instead.');
+    }
+  }
 
   function change<K extends keyof StudentProfile>(key: K, value: StudentProfile[K]) {
     setSaved(false);
@@ -139,6 +175,48 @@ export function ProfileView({ profile, aura, progress, email, onSave, onAccount,
             <dl className="fw-profile-stats">
               {missions.map(({ id, skill }) => <div key={id}><dt>{skill}</dt><dd>{progress[id]?.recalled ? 'Reviewed' : progress[id] ? 'Practiced' : 'Ready to try'}</dd></div>)}
             </dl>
+          </section>
+          <section className="fw-flex-card" aria-label="Verified FutureWorth Investor Flex Card">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className={`fw-tile fw-${avatar.color}`} aria-hidden="true">{avatar.glyph}</span>
+                <div className="min-w-0">
+                  <h2 className="text-[11px] font-extrabold uppercase tracking-widest text-lime-200">Verified FutureWorth Investor</h2>
+                  <p className="text-lg font-black text-white truncate">{displayNickname}</p>
+                  <p className="text-xs text-purple-200">{schoolStateLabel}</p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-bold text-lime-200 shrink-0">
+                {skinBadgeLabel}
+              </span>
+            </div>
+            <dl className="fw-flex-stats">
+              <div className="fw-flex-stat">
+                <dt>Prestige Tier</dt>
+                <dd>{aura.tier}</dd>
+              </div>
+              <div className="fw-flex-stat">
+                <dt>Total Aura</dt>
+                <dd>{aura.points.toLocaleString()} · Lvl {aura.level}</dd>
+              </div>
+              <div className="fw-flex-stat">
+                <dt>Completed Missions</dt>
+                <dd>{complete.length} / {missions.length}</dd>
+              </div>
+              <div className="fw-flex-stat">
+                <dt>Unlocked Badges</dt>
+                <dd>{badges.length} / {aura.badges.length}</dd>
+              </div>
+            </dl>
+            <div className="fw-player-actions fw-no-print">
+              <button type="button" className="fw-button fw-button-lime" onClick={handleCopyFlexSummary}>
+                {copiedFlex ? 'Copied to clipboard! ✓' : '📋 Copy Flex Summary'}
+              </button>
+              <button type="button" className="fw-quiet" onClick={() => window.print?.()}>
+                🖨️ Print Certificate
+              </button>
+            </div>
+            {copyStatus && <p role="status" className="fw-meta">{copyStatus}</p>}
           </section>
           <section className="fw-panel fw-profile-panel">
             <h2>Account</h2>

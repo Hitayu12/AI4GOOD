@@ -32,7 +32,7 @@ const SignInPage = lazy(() => import('./components/auth/SignInPage').then(({ Sig
 const DailyPracticeView = lazy(() => import('./features/home/DailyPracticeView').then(({ DailyPracticeView }) => ({ default: DailyPracticeView })));
 
 type Page = CampaignPage | Lab | 'profile' | 'leaderboards' | 'status' | 'auth' | 'daily';
-type Extra = 'progress' | 'reward' | null;
+type Extra = 'progress' | 'shop' | 'reward' | null;
 type NavItem<T extends Page> = { id: T; label: string; path: string };
 
 const pagePaths: Record<Page, string> = {
@@ -185,7 +185,7 @@ function AppContent() {
     const loaded = loadProfile(initialOwner);
     return savedSession?.affiliation ? saveProfile(withAffiliation(loaded, savedSession.affiliation), initialOwner) : loaded;
   });
-  const [aura, setAura] = useState(() => loadAuraState(initialOwner));
+  const [aura, setAura] = useState(() => loadAuraState(initialOwner ?? 'guest'));
   const [now, setNow] = useState(Date.now);
   const [practiceDay, setPracticeDay] = useState(() => localPracticeDay(Date.now()));
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -514,6 +514,10 @@ function AppContent() {
             {navButton(dailyNav)}
             {navButton(leaderboardNav)}
             {navButton(profileNav)}
+            <button type="button" className="fw-nav-button" onClick={() => { setToolsOpen(false); setExtras('shop'); }}>
+              <Icon path="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />
+              Aura Shop
+            </button>
           </nav>
           <nav aria-label="Practice tools" className="fw-nav-group">
             <p>Practice tools</p>
@@ -529,6 +533,9 @@ function AppContent() {
             <button type="button" className="fw-brand fw-mobile-brand" onClick={() => navigate('home')}>{brand}</button>
             <div className="fw-top-actions">
               <span className="fw-mode">{modeLabel}</span>
+              <button type="button" className="fw-quiet text-xs font-bold" onClick={() => setExtras('shop')} aria-label="Open Aura Shop">
+                🛍️ <span className="fw-shop-label">Aura Shop</span>
+              </button>
               <button type="button" className="fw-aura-chip" onClick={() => navigate('profile')} aria-label={`Open profile, ${aura.points.toLocaleString()} Aura, level ${aura.level}`}>
                 <span aria-hidden="true">{avatar.glyph}</span> {aura.points.toLocaleString()} <span className="fw-aura-label">Aura</span>
               </button>
@@ -572,7 +579,7 @@ function AppContent() {
                   setProgress((current) => recordReview(current, id, correct, checkedAt));
                 }}
                 onOpenTrade={() => navigate('trading')}
-                onOpenAuraHub={() => setExtras('progress')}
+                onOpenAuraHub={() => setExtras('shop')}
                 onOpenDailyDrop={() => setExtras('reward')}
                 onOpenLeaderboard={() => navigate('leaderboards', 'my-school')}
                 onOpenProfile={() => navigate('profile')}
@@ -678,6 +685,10 @@ function AppContent() {
       </div>
 
       {toolsOpen && <nav ref={mobileTools} aria-label="More practice tools" className="fw-mobile-tools" id="practice-tools">
+        <button type="button" className="fw-nav-button" onClick={() => { setToolsOpen(false); setExtras('shop'); }}>
+          <Icon path="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />
+          Aura Shop
+        </button>
         {navButton(leaderboardNav)}
         {labNav.map((item) => navButton(item))}
         {navButton({ id: 'status', label: 'Connection & settings', path: 'M3 12h4l2-7 4 14 2-7h6' })}
@@ -691,9 +702,9 @@ function AppContent() {
           <Icon path="M4 5h6v6H4zm10 0h6v6h-6zM4 15h6v6H4zm10 0h6v6h-6z" />Tools
         </button>
       </nav>
-      <AuraHubModal isOpen={extras === 'progress'} onClose={() => setExtras(null)} auraState={aura} onUpdateAura={updateAura} onNavigateTab={navigate}
+      <AuraHubModal isOpen={extras === 'progress' || extras === 'shop'} initialTab={extras === 'shop' ? 'shop' : 'overview'} accountId={practiceOwner} onClose={() => setExtras(null)} auraState={aura} onUpdateAura={updateAura} onNavigateTab={navigate}
         onOpenDailyDrop={() => setExtras('reward')} onOpenLeaderboard={() => navigate('leaderboards')} />
-      <DailyDropModal isOpen={extras === 'reward'} onClose={() => setExtras(null)} auraState={aura} onAuraStateChange={updateAura} />
+      <DailyDropModal isOpen={extras === 'reward'} accountId={practiceOwner} onClose={() => setExtras(null)} auraState={aura} onAuraStateChange={updateAura} />
       <SignInModal
         isOpen={isAuthModalOpen && !user && page !== 'auth'}
         onClose={() => setIsAuthModalOpen(false)}

@@ -342,8 +342,46 @@ export function TradingView({
   const activeLiveQuote: LiveQuote | undefined = liveQuotes[selectedSymbol];
   const activePrice =
     tradingMode === 'live_yahoo' && activeLiveQuote
-      ? activeLiveQuote.price
+      ? Math.round(activeLiveQuote.price * 100) / 100
       : latestCloseNum;
+
+  const getSymbolOrderPrice = (symbol: string): number => {
+    const closeStr = tradingService.getLatestClosePrice(
+      symbol,
+      simulation.current_session
+    );
+    const closeNum = closeStr ? parseFloat(closeStr) : 0;
+    const liveQuote = liveQuotes[symbol];
+    if (tradingMode === 'live_yahoo' && liveQuote) {
+      return Math.round(liveQuote.price * 100) / 100;
+    }
+    return closeNum;
+  };
+
+  const getOrderConstraintError = (
+    side: OrderSide,
+    symbol: string,
+    qty: number,
+    price: number,
+    heldShares: number
+  ): string | null => {
+    if (side === 'sell') {
+      if (heldShares === 0) {
+        return `Cannot place sell order: You do not own any shares of ${symbol} (no short selling).`;
+      }
+      if (qty > heldShares) {
+        return `Oversell error: Cannot sell ${qty} shares; you only hold ${heldShares} shares of ${symbol}.`;
+      }
+      return null;
+    }
+    const estimatedCostCents = Math.round(qty * price * 100);
+    if (estimatedCostCents > cashCents) {
+      return `Insufficient cash: Estimated cost ${formatUSD(
+        estimatedCostCents / 100
+      )} exceeds available cash ${formatUSD(cashCents / 100)}.`;
+    }
+    return null;
+  };
 
   // Parsed quantity
   const parsedQuantity = Number(quantityInput);
@@ -383,35 +421,9 @@ export function TradingView({
     }
 
     const qty = num;
-
-    if (orderSide === 'sell') {
-      if (currentHeldShares === 0) {
-        setValidationError(
-          `Cannot place sell order: You do not own any shares of ${selectedSymbol} (no short selling).`
-        );
-        return;
-      }
-      if (qty > currentHeldShares) {
-        setValidationError(
-          `Oversell error: Cannot sell ${qty} shares; you only hold ${currentHeldShares} shares of ${selectedSymbol}.`
-        );
-        return;
-      }
-    }
-
-    if (orderSide === 'buy') {
-      const estimatedCostCents = Math.round(qty * activePrice * 100);
-      if (estimatedCostCents > cashCents) {
-        setValidationError(
-          `Insufficient cash: Estimated cost ${formatUSD(
-            estimatedCostCents / 100
-          )} exceeds available cash ${formatUSD(cashCents / 100)}.`
-        );
-        return;
-      }
-    }
-
-    setValidationError(null);
+    setValidationError(
+      getOrderConstraintError(orderSide, selectedSymbol, qty, activePrice, currentHeldShares)
+    );
   };
 
   // Handle Side Toggle
@@ -421,31 +433,10 @@ export function TradingView({
     setSuccessNotice(null);
 
     if (isQuantityValid) {
-      if (side === 'sell') {
-        if (currentHeldShares === 0) {
-          setValidationError(
-            `Cannot place sell order: You do not own any shares of ${selectedSymbol} (no short selling).`
-          );
-          return;
-        }
-        if (parsedQuantity > currentHeldShares) {
-          setValidationError(
-            `Oversell error: Cannot sell ${parsedQuantity} shares; you only hold ${currentHeldShares} shares of ${selectedSymbol}.`
-          );
-          return;
-        }
-      }
-      if (side === 'buy') {
-        const estimatedCostCents = Math.round(parsedQuantity * activePrice * 100);
-        if (estimatedCostCents > cashCents) {
-          setValidationError(
-            `Insufficient cash: Estimated cost ${formatUSD(
-              estimatedCostCents / 100
-            )} exceeds available cash ${formatUSD(cashCents / 100)}.`
-          );
-          return;
-        }
-      }
+      setValidationError(
+        getOrderConstraintError(side, selectedSymbol, parsedQuantity, activePrice, currentHeldShares)
+      );
+      return;
     }
     setValidationError(null);
   };
@@ -456,20 +447,13 @@ export function TradingView({
     setRejectionNotice(null);
     setSuccessNotice(null);
 
-    const held = positions.find((p) => p.symbol === symbol)?.quantity ?? 0;
-    if (orderSide === 'sell' && isQuantityValid) {
-      if (held === 0) {
-        setValidationError(
-          `Cannot place sell order: You do not own any shares of ${symbol} (no short selling).`
-        );
-        return;
-      }
-      if (parsedQuantity > held) {
-        setValidationError(
-          `Oversell error: Cannot sell ${parsedQuantity} shares; you only hold ${held} shares of ${symbol}.`
-        );
-        return;
-      }
+    if (isQuantityValid) {
+      const held = positions.find((p) => p.symbol === symbol)?.quantity ?? 0;
+      const nextPrice = getSymbolOrderPrice(symbol);
+      setValidationError(
+        getOrderConstraintError(orderSide, symbol, parsedQuantity, nextPrice, held)
+      );
+      return;
     }
     setValidationError(null);
   };
@@ -630,9 +614,12 @@ export function TradingView({
 
     // If in Live Yahoo Day Trading mode, execute immediately against live price
     if (tradingMode === 'live_yahoo') {
-      const fillPrice = activeLiveQuote?.price || (latestCloseNum > 0 ? latestCloseNum : 150.0);
+      const rawFillPrice = activeLiveQuote?.price || (latestCloseNum > 0 ? latestCloseNum : 150.0);
+      const fillPrice = Math.round(rawFillPrice * 100) / 100;
       const fillPriceStr = fillPrice.toFixed(2);
       const costCents = Math.round(parsedQuantity * fillPrice * 100);
+      const grossAmountDollars = costCents / 100;
+      const grossAmountStr = grossAmountDollars.toFixed(2);
 
       if (orderSide === 'buy') {
         if (costCents > cashCents) {
@@ -733,7 +720,7 @@ export function TradingView({
         side: orderSide,
         quantity: parsedQuantity,
         price: fillPriceStr,
-        gross_amount: (parsedQuantity * fillPrice).toFixed(2),
+        gross_amount: grossAmountStr,
         session_date: nowIso.split('T')[0],
         executed_at: nowIso,
       };
@@ -743,7 +730,7 @@ export function TradingView({
       setIdempotencyKey(generateIdempotencyKey());
       soundFx.playCoinPing();
       setSuccessNotice(
-        `Practice fill: ${orderSide.toUpperCase()} ${parsedQuantity} ${selectedSymbol} at $${fillPriceStr} (total ${formatUSD(parsedQuantity * fillPrice)}), using ${activeLiveQuote?.source === 'yahoo-live' ? 'the Yahoo Finance quote' : 'an example price'}.`
+        `Practice fill: ${orderSide.toUpperCase()} ${parsedQuantity} ${selectedSymbol} at $${fillPriceStr} (total ${formatUSD(grossAmountDollars)}), using ${activeLiveQuote?.source === 'yahoo-live' ? 'the Yahoo Finance quote' : 'an example price'}.`
       );
       // Trigger Trade Execution Pop-up
       setTradeReceipt({
@@ -753,7 +740,7 @@ export function TradingView({
         side: orderSide,
         quantity: parsedQuantity,
         price: fillPrice,
-        grossAmount: parsedQuantity * fillPrice,
+        grossAmount: grossAmountDollars,
         remainingCashDollars: (orderSide === 'buy' ? cashCents - costCents : cashCents + costCents) / 100,
         mode: 'live_yahoo',
         timestamp: new Date().toLocaleTimeString(),

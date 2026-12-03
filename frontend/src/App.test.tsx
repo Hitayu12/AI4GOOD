@@ -302,4 +302,18 @@ describe('FutureWorth learning journey', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Missions' }));
     expect(window.location.pathname).toBe('/missions');
   });
+
+  it('opens the Aura Shop directly on the shop tab from the top bar and sidebar', async () => {
+    render(<App />);
+    const modal = await screen.findByRole('dialog', { name: 'Sign in to FutureWorth' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(modal).not.toBeInTheDocument();
+
+    const shopBtn = screen.getByRole('button', { name: 'Open Aura Shop' });
+    expect(shopBtn.querySelector('.fw-shop-label')).toHaveTextContent('Aura Shop');
+    fireEvent.click(shopBtn);
+    const hubDialog = await screen.findByRole('dialog', { name: 'Aura Farming Hub' });
+    expect(within(hubDialog).getByRole('tab', { name: /Aura Shop/i })).toHaveAttribute('aria-selected', 'true');
+    expect(within(hubDialog).getByText('Market Eras')).toBeInTheDocument();
+  });
 });
