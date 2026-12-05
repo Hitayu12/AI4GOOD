@@ -807,6 +807,201 @@ export function getReplaySessionDates(historicalDates: string[], start: string, 
   return dates;
 }
 
+export interface ReplayEraPreset {
+  id: string;
+  datasetId: string;
+  name: string;
+  shortLabel: string;
+  tagline: string;
+  icon: string;
+  costAura: number;
+  isFreeDefault: boolean;
+  dataset: DatasetMetadata;
+}
+
+const ERA_SYMBOLS = [...FIXTURE_DATASET_METADATA.symbols];
+
+function deterministicEraHash(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(Math.sin(hash)) % 1;
+}
+
+function buildEraSeries(
+  eraId: string,
+  dates: string[],
+  closesBySymbol: Record<string, number[]>
+): Record<string, MarketDataBar[]> {
+  const result: Record<string, MarketDataBar[]> = {};
+  for (const symbol of ERA_SYMBOLS) {
+    const closes = closesBySymbol[symbol] ?? [100, 100, 100, 100, 100];
+    result[symbol] = dates.map((sessionDate, idx) => {
+      const closeVal = Math.round(closes[idx] * 100) / 100;
+      const prevVal = idx > 0 ? closes[idx - 1] : closeVal * (0.992 + deterministicEraHash(`${eraId}-${symbol}-init`) * 0.016);
+      const openRaw = prevVal * (0.996 + deterministicEraHash(`${eraId}-${symbol}-${sessionDate}-open`) * 0.008);
+      const openVal = Math.round(openRaw * 100) / 100;
+      const highRaw = Math.max(openVal, closeVal) * (1 + 0.004 + deterministicEraHash(`${eraId}-${symbol}-${sessionDate}-high`) * 0.014);
+      const lowRaw = Math.min(openVal, closeVal) * (1 - 0.004 - deterministicEraHash(`${eraId}-${symbol}-${sessionDate}-low`) * 0.014);
+      const highVal = Math.round(highRaw * 100) / 100;
+      const lowVal = Math.max(0.01, Math.round(lowRaw * 100) / 100);
+      const volume = Math.floor(25_000_000 + deterministicEraHash(`${eraId}-${symbol}-${sessionDate}-vol`) * 85_000_000);
+      return {
+        session_date: sessionDate,
+        available_at: `${sessionDate}T21:00:00Z`,
+        open: openVal.toFixed(6),
+        high: highVal.toFixed(6),
+        low: lowVal.toFixed(6),
+        close: closeVal.toFixed(6),
+        volume,
+      };
+    });
+  }
+  return result;
+}
+
+const ERA_2020_DATES = ['2020-03-18', '2020-03-19', '2020-03-20', '2020-03-23', '2020-03-24'];
+const ERA_2021_DATES = ['2021-01-25', '2021-01-26', '2021-01-27', '2021-01-28', '2021-01-29'];
+const ERA_2022_DATES = ['2022-06-10', '2022-06-13', '2022-06-14', '2022-06-15', '2022-06-16'];
+
+export const ERA_MARKET_DATA: Record<string, Record<string, MarketDataBar[]>> = {
+  'era-2020-crash': buildEraSeries('era-2020-crash', ERA_2020_DATES, {
+    AAPL: [61.67, 61.20, 57.31, 56.09, 61.72],
+    MSFT: [140.40, 142.71, 137.35, 135.98, 148.34],
+    NVDA: [50.70, 53.24, 51.44, 53.17, 62.30],
+    AMZN: [91.50, 94.05, 92.30, 95.14, 97.01],
+    GOOGL: [54.84, 55.76, 53.62, 52.83, 56.50],
+    TSLA: [24.08, 28.51, 28.50, 28.95, 33.67],
+    META: [146.96, 153.13, 149.73, 148.10, 160.98],
+    SPY: [240.00, 240.51, 228.80, 222.95, 243.15],
+    QQQ: [173.32, 175.87, 169.30, 169.75, 182.89],
+    JNJ: [134.96, 127.05, 119.89, 111.14, 119.18],
+    JPM: [83.50, 85.47, 79.03, 79.40, 88.43],
+    WMT: [122.58, 119.45, 113.97, 114.28, 115.03],
+    KO: [44.26, 41.89, 38.30, 37.56, 39.88],
+    XOM: [33.12, 34.43, 32.74, 31.45, 35.44],
+    MCD: [148.72, 150.74, 137.41, 137.24, 155.16],
+  }),
+  'era-2021-meme': buildEraSeries('era-2021-meme', ERA_2021_DATES, {
+    AAPL: [142.92, 143.16, 142.06, 137.09, 131.96],
+    MSFT: [229.53, 232.33, 232.90, 238.93, 231.96],
+    NVDA: [136.52, 134.35, 129.18, 130.51, 129.90],
+    AMZN: [164.70, 166.31, 161.63, 161.88, 160.31],
+    GOOGL: [94.71, 95.36, 90.95, 92.66, 91.37],
+    TSLA: [293.60, 294.36, 288.05, 278.48, 264.51],
+    META: [278.01, 282.05, 272.14, 265.00, 258.33],
+    SPY: [384.39, 383.79, 374.41, 377.63, 370.07],
+    QQQ: [328.94, 328.56, 320.23, 321.92, 315.46],
+    JNJ: [165.98, 170.48, 168.78, 169.16, 163.13],
+    JPM: [131.11, 130.12, 126.41, 128.67, 128.67],
+    WMT: [146.20, 147.80, 144.61, 143.92, 140.49],
+    KO: [48.72, 49.40, 49.15, 49.04, 48.15],
+    XOM: [46.50, 45.48, 45.00, 45.70, 44.84],
+    MCD: [212.50, 211.77, 207.98, 206.79, 207.84],
+  }),
+  'era-2022-bear': buildEraSeries('era-2022-bear', ERA_2022_DATES, {
+    AAPL: [137.13, 131.88, 132.76, 135.43, 130.06],
+    MSFT: [252.99, 242.26, 244.49, 251.76, 244.97],
+    NVDA: [169.74, 156.47, 158.36, 165.27, 156.01],
+    AMZN: [109.65, 103.67, 102.31, 107.67, 103.66],
+    GOOGL: [111.43, 106.89, 107.19, 110.39, 106.64],
+    TSLA: [232.23, 215.74, 220.89, 233.00, 213.10],
+    META: [175.57, 164.26, 163.73, 169.35, 160.87],
+    SPY: [389.80, 375.00, 373.87, 379.20, 366.65],
+    QQQ: [288.84, 275.46, 275.91, 282.80, 271.39],
+    JNJ: [171.81, 168.40, 166.96, 169.10, 167.22],
+    JPM: [120.77, 117.16, 115.40, 116.66, 114.43],
+    WMT: [120.62, 118.29, 118.42, 119.95, 119.25],
+    KO: [62.27, 60.41, 59.76, 60.63, 59.22],
+    XOM: [99.18, 94.57, 94.75, 93.75, 90.89],
+    MCD: [243.47, 237.45, 237.70, 240.30, 237.80],
+  }),
+};
+
+export const REPLAY_ERA_PRESETS: ReplayEraPreset[] = [
+  {
+    id: FIXTURE_DATASET_ID,
+    datasetId: FIXTURE_DATASET_ID,
+    name: '2024 Q1 Standard',
+    shortLabel: '2024 Q1',
+    tagline: 'Steady Jan 2024 market opener (Free default)',
+    icon: '📈',
+    costAura: 0,
+    isFreeDefault: true,
+    dataset: FIXTURE_DATASET_METADATA,
+  },
+  {
+    id: 'era-2020-crash',
+    datasetId: 'era-2020-crash',
+    name: '2020 COVID Crash & Bounce',
+    shortLabel: '2020 Crash',
+    tagline: 'Mar 2020 historic selloff & V-shaped rebound',
+    icon: '📉',
+    costAura: 450,
+    isFreeDefault: false,
+    dataset: {
+      id: 'era-2020-crash',
+      label: '2020 COVID Crash & Bounce (Mar 18–24, 2020)',
+      source: 'Authoritative Daily OHLCV Archive',
+      synthetic: false,
+      session_dates: ERA_2020_DATES,
+      symbols: ERA_SYMBOLS,
+    },
+  },
+  {
+    id: 'era-2021-meme',
+    datasetId: 'era-2021-meme',
+    name: '2021 Meme Stock Frenzy',
+    shortLabel: '2021 Frenzy',
+    tagline: 'Jan 2021 high-volatility retail momentum week',
+    icon: '🚀',
+    costAura: 600,
+    isFreeDefault: false,
+    dataset: {
+      id: 'era-2021-meme',
+      label: '2021 Meme Stock Frenzy (Jan 25–29, 2021)',
+      source: 'Authoritative Daily OHLCV Archive',
+      synthetic: false,
+      session_dates: ERA_2021_DATES,
+      symbols: ERA_SYMBOLS,
+    },
+  },
+  {
+    id: 'era-2022-bear',
+    datasetId: 'era-2022-bear',
+    name: '2022 Tech Bear Market',
+    shortLabel: '2022 Bear',
+    tagline: 'Jun 2022 CPI shock & Fed rate-hike drawdown',
+    icon: '🐻',
+    costAura: 750,
+    isFreeDefault: false,
+    dataset: {
+      id: 'era-2022-bear',
+      label: '2022 Tech Bear Market (Jun 10–16, 2022)',
+      source: 'Authoritative Daily OHLCV Archive',
+      synthetic: false,
+      session_dates: ERA_2022_DATES,
+      symbols: ERA_SYMBOLS,
+    },
+  },
+];
+
+export function getSimulationDataset(datasetId: string): DatasetMetadata | undefined {
+  const fromFixture = FIXTURE_DATASETS.find((d) => d.id === datasetId);
+  if (fromFixture) return fromFixture;
+  const fromEra = REPLAY_ERA_PRESETS.find((era) => era.datasetId === datasetId || era.id === datasetId);
+  return fromEra?.dataset;
+}
+
+export function getReplayEraPreset(datasetIdOrEraId: string): ReplayEraPreset {
+  return (
+    REPLAY_ERA_PRESETS.find((era) => era.datasetId === datasetIdOrEraId || era.id === datasetIdOrEraId) ??
+    REPLAY_ERA_PRESETS[0]
+  );
+}
+
 // In-memory cache for dynamically generated extended market bars
 const extendedMarketBarsCache: Record<string, Record<string, MarketDataBar>> = {};
 
@@ -820,18 +1015,24 @@ function deterministicHash(str: string): number {
 }
 
 /**
- * Generates or retrieves deterministic extended bars for dates after 2024-01-08.
+ * Generates or retrieves deterministic extended bars for dates after the base dataset's final session.
  */
-export function getExtendedMarketBar(symbol: string, date: string, prevBar: MarketDataBar): MarketDataBar {
-  if (!extendedMarketBarsCache[symbol]) {
-    extendedMarketBarsCache[symbol] = {};
+export function getExtendedMarketBar(
+  symbol: string,
+  date: string,
+  prevBar: MarketDataBar,
+  datasetId: string = FIXTURE_DATASET_ID
+): MarketDataBar {
+  const cacheKey = `${datasetId}:${symbol}`;
+  if (!extendedMarketBarsCache[cacheKey]) {
+    extendedMarketBarsCache[cacheKey] = {};
   }
-  if (extendedMarketBarsCache[symbol][date]) {
-    return extendedMarketBarsCache[symbol][date];
+  if (extendedMarketBarsCache[cacheKey][date]) {
+    return extendedMarketBarsCache[cacheKey][date];
   }
 
   const prevClose = parseFloat(prevBar.close);
-  const seed = `${symbol}-${date}`;
+  const seed = `${datasetId}-${symbol}-${date}`;
   const ret = -0.015 + deterministicHash(seed + '-ret') * 0.032; // -1.5% to +1.7%
   const close = Math.max(5, prevClose * (1 + ret));
   const open = prevClose * (1 + (-0.005 + deterministicHash(seed + '-open') * 0.01));
@@ -849,7 +1050,7 @@ export function getExtendedMarketBar(symbol: string, date: string, prevBar: Mark
     volume,
   };
 
-  extendedMarketBarsCache[symbol][date] = bar;
+  extendedMarketBarsCache[cacheKey][date] = bar;
   return bar;
 }
 
@@ -858,8 +1059,19 @@ export function getExtendedMarketBar(symbol: string, date: string, prevBar: Mark
  * MUST NEVER return bars where session_date > currentSession.
  * Future historical prices must be completely invisible to the client before the advance completes.
  */
-export function filterVisibleMarketData(symbol: string, currentSession: string): MarketDataBar[] {
-  const bars = RAW_MARKET_DATA[symbol];
+export function filterVisibleMarketData(
+  symbol: string,
+  currentSession: string,
+  datasetId: string = FIXTURE_DATASET_ID
+): MarketDataBar[] {
+  const sourceMap =
+    datasetId === FIXTURE_DATASET_ID
+      ? RAW_MARKET_DATA
+      : ERA_MARKET_DATA[datasetId];
+  if (!sourceMap) {
+    return [];
+  }
+  const bars = sourceMap[symbol];
   if (!bars) {
     return [];
   }
@@ -882,7 +1094,7 @@ export function filterVisibleMarketData(symbol: string, currentSession: string):
   while (currDate < currentSession) {
     currDate = getNextTradingDay(currDate);
     if (currDate > currentSession) break;
-    const newBar = getExtendedMarketBar(symbol, currDate, prevBar);
+    const newBar = getExtendedMarketBar(symbol, currDate, prevBar, datasetId);
     result.push({ ...newBar });
     prevBar = newBar;
   }

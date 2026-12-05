@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { ApiClient } from './api/client';
+import { ApiError } from './api/types';
+import * as auraModule from './features/aura';
 import { DAILY_AURA, dailyLesson, localPracticeDay } from './features/home/dailyPractice';
 
 describe('FutureWorth invitations', () => {
@@ -81,6 +84,23 @@ describe('FutureWorth invitations', () => {
   });
 
 });
+
+async function signInWithVerifiedSession(expiresAt: number) {
+  const account = { id: 'verified-learner', email: 'learner@example.com' };
+  vi.spyOn(ApiClient.prototype, 'login').mockImplementationOnce(async function (this: ApiClient) {
+    const token = 'verified-test-token';
+    this.setToken(token);
+    return { access_token: token, token_type: 'bearer', expires_at: new Date(expiresAt).toISOString() };
+  });
+  vi.spyOn(ApiClient.prototype, 'getMe').mockResolvedValueOnce(account);
+  vi.spyOn(ApiClient.prototype, 'getSchoolAffiliation').mockResolvedValueOnce({ school_name: null, state_code: null });
+  window.history.replaceState(null, '', '/sign-in');
+  render(<App />);
+  fireEvent.change(screen.getByLabelText('Email address'), { target: { value: account.email } });
+  fireEvent.change(screen.getByLabelText('FutureWorth password'), { target: { value: 'test passphrase' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+  return screen.findByText(`Signed in as ${account.email}`);
+}
 
 describe('FutureWorth learning journey', () => {
   beforeEach(() => {
@@ -235,7 +255,7 @@ describe('FutureWorth learning journey', () => {
     fireEvent.click(tools.getByRole('button', { name: 'Lessons' }));
     expect(await screen.findByText('Financial Education & Learning')).toBeInTheDocument();
     fireEvent.click(tools.getByRole('button', { name: 'Market replay' }));
-    expect(await screen.findByText('Curriculum Time Cursor', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByTestId('time-cursor-banner', undefined, { timeout: 4000 })).toBeInTheDocument();
     fireEvent.click(tools.getByRole('button', { name: 'Trade Lab' }));
     expect(await screen.findByTestId('trading-view')).toBeInTheDocument();
     fireEvent.click(tools.getByRole('button', { name: 'Portfolio' }));
@@ -291,5 +311,106 @@ describe('FutureWorth learning journey', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Sign in to FutureWorth' })).not.toBeInTheDocument();
+  });
+
+  it('credits +25 Aura from a lesson quick check to the top bar pill and Profile learning record', async () => {
+    render(<App />);
+
+    // Dismiss initial sign-in modal if shown
+    const modal = await screen.findByRole('dialog', { name: 'Sign in to FutureWorth' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(modal).not.toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: /open profile, 0 aura/i })).toBeInTheDocument();
+
+    // Navigate to Lessons and open CDs
+    const tools = within(screen.getByRole('navigation', { name: 'Practice tools' }));
+    fireEvent.click(tools.getByRole('button', { name: 'Lessons' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Certificates of Deposit \(CDs\)/i }));
+
+    // Answer Card 1 Quick Check correctly
+    fireEvent.click(screen.getByRole('button', { name: /Nope — your APY stays locked!/i }));
+    expect(screen.getByText(/✓ \+25 Aura/i)).toBeInTheDocument();
+
+    // Top bar Aura chip updates via storage event sync
+    const auraChip = await screen.findByRole('button', { name: /open profile, 25 aura/i });
+    expect(auraChip).toBeInTheDocument();
+
+    // Profile view displays 25 Total Aura and 25 Learning Aura
+    fireEvent.click(auraChip);
+    await screen.findByRole('heading', { name: 'Profile' });
+    const rankSection = screen.getByRole('region', { name: 'Your rank and points' });
+    expect(within(rankSection).getByText('25')).toBeInTheDocument();
+
+    const recordHeading = screen.getByRole('heading', { name: 'Learning record' });
+    const recordSection = recordHeading.closest('section');
+    expect(recordSection).not.toBeNull();
+    expect(within(recordSection!).getByText('Learning Aura').closest('div')).toHaveTextContent('25');
+  });
+
+  it('clears a verified session on focus when it expired in the background', async () => {
+    const now = Date.now();
+    const signedIn = await signInWithVerifiedSession(now + 60_000);
+
+    vi.spyOn(Date, 'now').mockReturnValue(now + 120_000);
+    fireEvent.focus(window);
+
+    expect(signedIn).not.toBeInTheDocument();
+    expect(localStorage.getItem('futureworth_auth_session_v1')).toBeNull();
+  });
+
+  it('syncs loadAuraState on window focus and visibilitychange for midnight quest rollover', () => {
+    const spy = vi.spyOn(auraModule, 'loadAuraState');
+    render(<App />);
+    const callsBefore = spy.mock.calls.length;
+
+    fireEvent.focus(window);
+    expect(spy.mock.calls.length).toBeGreaterThan(callsBefore);
+
+    const callsAfterFocus = spy.mock.calls.length;
+    fireEvent(document, new Event('visibilitychange'));
+    expect(spy.mock.calls.length).toBeGreaterThan(callsAfterFocus);
+  });
+
+  it('clears the verified session when profile sync returns 401', async () => {
+    const signedIn = await signInWithVerifiedSession(Date.now() + 600_000);
+    vi.spyOn(ApiClient.prototype, 'setSchoolAffiliation').mockRejectedValueOnce(new ApiError(401, 'unauthorized', 'Unauthorized'));
+
+    fireEvent.change(screen.getByLabelText('School or university'), { target: { value: 'rutgers' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+
+    await screen.findByText('Your session expired. Please sign in again.');
+    expect(signedIn).not.toBeInTheDocument();
+  });
+
+  it('navigates from Connection & settings to Home and Missions', async () => {
+    render(<App />);
+    const modal = await screen.findByRole('dialog', { name: 'Sign in to FutureWorth' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(modal).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connection & settings' }));
+    expect(screen.getByRole('heading', { name: 'Connection & settings' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Home' }));
+    expect(window.location.pathname).toBe('/');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connection & settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Missions' }));
+    expect(window.location.pathname).toBe('/missions');
+  });
+
+  it('opens the Aura Shop directly on the shop tab from the top bar and sidebar', async () => {
+    render(<App />);
+    const modal = await screen.findByRole('dialog', { name: 'Sign in to FutureWorth' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(modal).not.toBeInTheDocument();
+
+    const shopBtn = screen.getByRole('button', { name: 'Open Aura Shop' });
+    expect(shopBtn.querySelector('.fw-shop-label')).toHaveTextContent('Aura Shop');
+    fireEvent.click(shopBtn);
+    const hubDialog = await screen.findByRole('dialog', { name: 'Aura Farming Hub' });
+    expect(within(hubDialog).getByRole('tab', { name: /Aura Shop/i })).toHaveAttribute('aria-selected', 'true');
+    expect(within(hubDialog).getByText('Market Eras')).toBeInTheDocument();
   });
 });

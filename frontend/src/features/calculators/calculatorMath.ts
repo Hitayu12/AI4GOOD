@@ -228,3 +228,232 @@ export function calculateGrowth(inputs: CalculatorInputs): CalculatorResult {
     formattedTotalGrowth: formatCurrency(roundedGrowth),
   };
 }
+
+export interface ThreeWayComparison {
+  bankFinalBalance: number;
+  hysaFinalBalance: number;
+  etfFinalBalance: number;
+  formattedBankFinalBalance: string;
+  formattedHysaFinalBalance: string;
+  formattedEtfFinalBalance: string;
+  moneyLeftOnTableHysa: number;
+  formattedMoneyLeftOnTableHysa: string;
+  moneyLeftOnTableEtf: number;
+  formattedMoneyLeftOnTableEtf: string;
+}
+
+export function calculateThreeWayComparison(
+  startingAmount: number,
+  monthlyContribution: number,
+  horizonMonths: number
+): ThreeWayComparison {
+  const bank = calculateGrowth({
+    startingAmount,
+    monthlyContribution,
+    annualRatePercent: 0.01,
+    horizonMonths,
+    mode: 'savings',
+  });
+
+  const hysa = calculateGrowth({
+    startingAmount,
+    monthlyContribution,
+    annualRatePercent: 4.5,
+    horizonMonths,
+    mode: 'savings',
+  });
+
+  const etf = calculateGrowth({
+    startingAmount,
+    monthlyContribution,
+    annualRatePercent: 8.5,
+    horizonMonths,
+    mode: 'investment',
+  });
+
+  const diffHysa = roundToCents(Math.max(0, hysa.finalBalance - bank.finalBalance));
+  const diffEtf = roundToCents(Math.max(0, etf.finalBalance - bank.finalBalance));
+
+  return {
+    bankFinalBalance: bank.finalBalance,
+    hysaFinalBalance: hysa.finalBalance,
+    etfFinalBalance: etf.finalBalance,
+    formattedBankFinalBalance: bank.formattedFinalBalance,
+    formattedHysaFinalBalance: hysa.formattedFinalBalance,
+    formattedEtfFinalBalance: etf.formattedFinalBalance,
+    moneyLeftOnTableHysa: diffHysa,
+    formattedMoneyLeftOnTableHysa: formatCurrency(diffHysa),
+    moneyLeftOnTableEtf: diffEtf,
+    formattedMoneyLeftOnTableEtf: formatCurrency(diffEtf),
+  };
+}
+
+export interface GoalTimelineResult {
+  monthsNeeded: number;
+  yearsNeeded: string;
+  alreadyAchieved: boolean;
+  monthsSavedVsCash: number;
+  isAchievable: boolean;
+  unreachableReason?: string;
+}
+
+export function calculateGoalTimeline(
+  startingAmount: number,
+  monthlyContribution: number,
+  annualRatePercent: number,
+  targetGoal: number
+): GoalTimelineResult {
+  if (startingAmount >= targetGoal) {
+    return {
+      monthsNeeded: 0,
+      yearsNeeded: '0.0',
+      alreadyAchieved: true,
+      monthsSavedVsCash: 0,
+      isAchievable: true,
+    };
+  }
+
+  const r = annualRatePercent / 100;
+  if (r <= -1) {
+    return {
+      monthsNeeded: Infinity,
+      yearsNeeded: '∞',
+      alreadyAchieved: false,
+      monthsSavedVsCash: 0,
+      isAchievable: false,
+      unreachableReason: 'Return rate of -100% or lower wipes out balances before reaching your goal.',
+    };
+  }
+
+  // Cash 0% baseline
+  const cashNeeded = monthlyContribution > 0
+    ? Math.ceil((targetGoal - startingAmount) / monthlyContribution)
+    : Infinity;
+
+  if (r === 0) {
+    if (monthlyContribution <= 0) {
+      return {
+        monthsNeeded: Infinity,
+        yearsNeeded: '∞',
+        alreadyAchieved: false,
+        monthsSavedVsCash: 0,
+        isAchievable: false,
+        unreachableReason: 'Add a monthly deposit or positive return rate to reach your goal.',
+      };
+    }
+    return {
+      monthsNeeded: cashNeeded,
+      yearsNeeded: (cashNeeded / 12).toFixed(1),
+      alreadyAchieved: false,
+      monthsSavedVsCash: 0,
+      isAchievable: true,
+    };
+  }
+
+  const i = Math.pow(1 + r, 1 / 12) - 1;
+  const numerator = targetGoal * i + monthlyContribution;
+  const denominator = startingAmount * i + monthlyContribution;
+
+  if (r < 0) {
+    // At a negative return (i < 0), monthly shrinkage is startingAmount * |i|.
+    // If deposits do not exceed initial monthly shrinkage, the balance shrinks away from targetGoal.
+    if (denominator <= 0) {
+      return {
+        monthsNeeded: Infinity,
+        yearsNeeded: '∞',
+        alreadyAchieved: false,
+        monthsSavedVsCash: 0,
+        isAchievable: false,
+        unreachableReason:
+          'At this negative return, monthly losses equal or exceed your deposits so your balance shrinks instead of reaching your goal.',
+      };
+    }
+
+    // Even when growing initially, negative-rate recurrence caps asymptotically at monthlyContribution / |i|.
+    if (numerator <= 0) {
+      const steadyStateCap = formatCurrency(monthlyContribution / Math.abs(i));
+      return {
+        monthsNeeded: Infinity,
+        yearsNeeded: '∞',
+        alreadyAchieved: false,
+        monthsSavedVsCash: 0,
+        isAchievable: false,
+        unreachableReason: `At ${annualRatePercent}% annual return, losses cap your balance around ${steadyStateCap} — below your ${formatCurrency(targetGoal)} goal.`,
+      };
+    }
+
+    const rawMonths = Math.log(numerator / denominator) / Math.log(1 + i);
+    const monthsNeeded = Math.ceil(rawMonths);
+    const monthsSaved = Number.isFinite(cashNeeded) ? cashNeeded - monthsNeeded : 0;
+
+    return {
+      monthsNeeded,
+      yearsNeeded: (monthsNeeded / 12).toFixed(1),
+      alreadyAchieved: false,
+      monthsSavedVsCash: monthsSaved,
+      isAchievable: true,
+    };
+  }
+
+  if (denominator <= 0 || numerator <= denominator) {
+    return {
+      monthsNeeded: cashNeeded,
+      yearsNeeded: Number.isFinite(cashNeeded) ? (cashNeeded / 12).toFixed(1) : '∞',
+      alreadyAchieved: false,
+      monthsSavedVsCash: 0,
+      isAchievable: Number.isFinite(cashNeeded),
+      unreachableReason: Number.isFinite(cashNeeded)
+        ? undefined
+        : 'Add a monthly deposit or starting cash to reach your goal.',
+    };
+  }
+
+  const rawMonths = Math.log(numerator / denominator) / Math.log(1 + i);
+  const monthsNeeded = Math.ceil(rawMonths);
+  const monthsSaved = Number.isFinite(cashNeeded) ? Math.max(0, cashNeeded - monthsNeeded) : 0;
+
+  return {
+    monthsNeeded,
+    yearsNeeded: (monthsNeeded / 12).toFixed(1),
+    alreadyAchieved: false,
+    monthsSavedVsCash: monthsSaved,
+    isAchievable: true,
+  };
+}
+
+export function calculateCompoundingTippingPoint(result: CalculatorResult): {
+  tippingPointMonth: number | null;
+  ruleOf72Years: string | null;
+} {
+  const crossover = result.breakdown.find((m) => m.interestEarned >= m.contribution && m.contribution > 0);
+  const ruleOf72 = result.annualRatePercent > 0
+    ? (72 / result.annualRatePercent).toFixed(1)
+    : null;
+
+  return {
+    tippingPointMonth: crossover ? crossover.month : null,
+    ruleOf72Years: ruleOf72,
+  };
+}
+
+export function adjustForInflation(
+  nominalAmount: number,
+  horizonMonths: number,
+  inflationRatePercent: number = 3.0
+): {
+  realPurchasingPower: number;
+  formattedRealPurchasingPower: string;
+  purchasingPowerLoss: number;
+  formattedPurchasingPowerLoss: string;
+} {
+  const discountFactor = Math.pow(1 + inflationRatePercent / 100, horizonMonths / 12);
+  const realAmount = roundToCents(nominalAmount / discountFactor);
+  const loss = roundToCents(nominalAmount - realAmount);
+
+  return {
+    realPurchasingPower: realAmount,
+    formattedRealPurchasingPower: formatCurrency(realAmount),
+    purchasingPowerLoss: loss,
+    formattedPurchasingPowerLoss: formatCurrency(loss),
+  };
+}

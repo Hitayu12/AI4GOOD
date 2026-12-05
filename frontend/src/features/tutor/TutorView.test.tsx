@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { TutorView } from './TutorView';
 import { ApiClient } from '../../api/client';
 
@@ -24,12 +24,13 @@ describe('TutorView Component', () => {
     expect(screen.getByText(/Pick a starter below/i)).toBeInTheDocument();
   });
 
-  it('renders Deterministic Curriculum Mode badge when simulation context is active', () => {
+  it('renders Safe Lesson Mode badge when simulation context is active', () => {
     render(<TutorView apiClient={mockClient} initialSimulationId="sim_test_001" />);
 
     expect(screen.getByTestId('curriculum-mode-badge')).toBeInTheDocument();
-    expect(screen.getByText(/Deterministic Curriculum Mode \(Zero Lookahead\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/ZERO-LOOKAHEAD SAFEGUARD/i)).toBeInTheDocument();
+    expect(screen.getByText(/Safe Lesson Mode/i)).toBeInTheDocument();
+    expect(screen.getByText(/Replay-safe answers/i)).toBeInTheDocument();
+    expect(screen.getByText(/Instant curriculum reply/i)).toBeInTheDocument();
   });
 
   it('switches between AI Mode and Curriculum Mode via the simulation context checkbox', () => {
@@ -45,14 +46,27 @@ describe('TutorView Component', () => {
     expect(screen.getByTestId('curriculum-mode-badge')).toBeInTheDocument();
   });
 
-  it('populates textarea when clicking a quick prompt shortcut', () => {
-    render(<TutorView apiClient={mockClient} />);
+  it('auto-sends inquiry when clicking a quick question pill', async () => {
+    render(<TutorView curriculumOnly={true} />);
 
-    const quickBtn = screen.getByRole('button', { name: /Prompt shortcut: Compound Interest/i });
+    const quickBtn = screen.getByRole('button', { name: /Prompt shortcut: Explain CDs in 15 sec/i });
     fireEvent.click(quickBtn);
 
-    const textarea = screen.getByLabelText('Tutor Query Input') as HTMLTextAreaElement;
-    expect(textarea.value).toContain('compound interest');
+    await waitFor(() => {
+      expect(screen.getByText(/Certificate of Deposit \(CD\)/i)).toBeInTheDocument();
+    });
+  });
+
+  it('exposes Trade Lab and Market Replay links in CoachPractice', () => {
+    const onPractice = vi.fn();
+    render(<TutorView apiClient={mockClient} onPractice={onPractice} curriculumOnly />);
+
+    const practiceGroup = screen.getByRole('group', { name: 'Practice tools' });
+    fireEvent.click(within(practiceGroup).getByRole('button', { name: 'Trade Lab' }));
+    expect(onPractice).toHaveBeenCalledWith('trading');
+
+    fireEvent.click(within(practiceGroup).getByRole('button', { name: 'Market Replay' }));
+    expect(onPractice).toHaveBeenCalledWith('simulation');
   });
 
   it('sends inquiry in curriculum mode and displays response with source links', async () => {

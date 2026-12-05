@@ -5,8 +5,11 @@ import { Options } from './MissionPlayer';
 import { WeeklyCase, weeklyCaseKey } from './WeeklyCase';
 import { PracticeWeek, Tuck } from './Tuck';
 import { DAILY_AURA, dailyAwardKey, dailyLesson, localPracticeDay } from './dailyPractice';
+import { STREAK_CHEST_MILESTONES } from '../aura/auraService';
 import type { AuraState } from '../aura/auraTypes';
-import { goals, schoolName, type StudentProfile } from '../profile/studentProfile';
+import { getStandings, goals, regions, schoolName, type StudentProfile } from '../profile/studentProfile';
+import { soundFx } from '../gamification/soundFxService';
+import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 import './campaign.css';
 
 export type CampaignPage = 'home' | 'missions' | 'review';
@@ -36,7 +39,7 @@ export function HomeView({
   page, progress, checkpoint, profile, aura, storageScope, now, onPlay, onPage, onReview, onOpenTrade,
   onOpenAuraHub, onOpenDailyDrop, onOpenLeaderboard, onOpenProfile, onOpenDailyPractice, onWeeklyCorrect, onVoteAura,
 }: Props) {
-  const [showArena, setShowArena] = useState(false);
+  const [showArena, setShowArena] = useState(true);
   const next = missions.find(({ id }) => !progress[id]);
   const completed = missions.filter(({ id }) => progress[id]).length;
   const due = missions.filter(({ id }) => (progress[id]?.reviewAt ?? Infinity) <= now);
@@ -45,6 +48,16 @@ export function HomeView({
   const goal = goals.find(({ id }) => id === profile.goal);
   const displayed = resumed ?? next ?? missions[0];
   const school = schoolName(profile);
+  const schoolStandings = getStandings('schools', profile, aura.points);
+  const mySchoolStanding = schoolStandings.find((entry) => entry.current);
+  const regionLabel = regions.find(([code]) => code === profile.stateCode)?.[1] ?? 'your state';
+  const nextRivalSchool = mySchoolStanding && mySchoolStanding.rank > 1
+    ? schoolStandings.find((entry) => entry.rank === mySchoolStanding.rank - 1) ?? schoolStandings[0]
+    : undefined;
+  const auraToPass = mySchoolStanding && nextRivalSchool
+    ? Math.max(1, nextRivalSchool.points - mySchoolStanding.points + 1)
+    : 0;
+  const streakFreezes = aura.streakFreezes ?? 0;
   const weekKey = weeklyCaseKey(now);
   const today = localPracticeDay(now);
   const dailyDone = Boolean(aura.learningAwards?.[dailyAwardKey(today)]);
@@ -60,6 +73,7 @@ export function HomeView({
         <ReviewCard
           mission={due[0]}
           nextReview={nextReviewLabel}
+          accountId={storageScope}
           onReview={onReview}
           onBrowse={() => onPage('missions')}
         />
@@ -77,7 +91,7 @@ export function HomeView({
           <p>Play through the decisions that come with your first paycheck.</p>
         </header>
         <section className="fw-daily-card" aria-labelledby="daily-home-title">
-          <div className="fw-daily-art"><Tuck className="fw-tuck-home" /></div>
+          <div className="fw-daily-art"><Tuck className="fw-tuck-home" accountId={storageScope} /></div>
           <div className="fw-daily-copy">
             <p className="fw-kicker">Daily practice with Tuck</p>
             <h2 id="daily-home-title">{dailyLesson(today).title}</h2>
@@ -85,6 +99,41 @@ export function HomeView({
             <button type="button" className="fw-button" onClick={onOpenDailyPractice}>{dailyDone ? 'View today’s practice' : 'Start daily practice'}</button>
           </div>
           <PracticeWeek day={today} awards={aura.learningAwards} />
+          <div className="fw-streak-track" aria-label="7-Day Streak Milestone Chest Track">
+            <div className="fw-streak-track-head">
+              <div className="fw-streak-badges">
+                <span className="fw-streak-pill">🔥 {aura.streakDays}d Streak</span>
+                <span className="fw-streak-pill">🛡️ {streakFreezes} {streakFreezes === 1 ? 'Streak Shield' : 'Streak Shields'}</span>
+              </div>
+              <button type="button" className="fw-quiet" onClick={onOpenAuraHub}>🛍️ Aura Shop</button>
+            </div>
+            <ol className="fw-streak-milestones">
+              {STREAK_CHEST_MILESTONES.map((milestone) => {
+                const reached = aura.streakDays >= milestone.day;
+                const isNext = aura.streakDays + 1 === milestone.day;
+                const isHighlight = milestone.day === 3 || milestone.day === 7;
+                return (
+                  <li
+                    key={milestone.day}
+                    className="fw-streak-node"
+                    data-chest={milestone.isChest || undefined}
+                    data-highlight={isHighlight || undefined}
+                    data-reached={reached}
+                    data-next={isNext || undefined}
+                  >
+                    <span aria-hidden="true">
+                      {reached ? '✅' : milestone.day === 7 ? '🏆' : milestone.isChest ? '🎁' : '✨'}
+                    </span>
+                    <strong>Day {milestone.day}</strong>
+                    <span>{milestone.isChest ? milestone.label : milestone.bonusTag}</span>
+                    {milestone.isChest && milestone.bonusTag && (
+                      <small className="text-[10px] font-bold text-purple-700">{milestone.bonusTag}</small>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
         </section>
         <div className="fw-dashboard">
           <article className="fw-hero">
@@ -110,14 +159,23 @@ export function HomeView({
             </section>
           </aside>
         </div>
-        <div className="fw-campus-callout fw-panel">
-          <span className="fw-tile fw-lavender" aria-hidden="true">♜</span>
+        <section className="fw-campus-callout fw-panel fw-rivalry-banner" aria-label="School standings">
+          <span className="fw-tile fw-lavender" aria-hidden="true">🏫</span>
           <div>
-            <h2>{school || 'School & university league'}</h2>
-            <p>{school ? 'See your rank among demo classmates and where your school lands.' : 'Pick a school in your profile to preview its standings.'}</p>
+            <h2>{school && mySchoolStanding ? `${mySchoolStanding.name} · #${mySchoolStanding.rank} in ${regionLabel}` : 'School & university league'}</h2>
+            <p>
+              {school && mySchoolStanding
+                ? nextRivalSchool
+                  ? `🏫 ${mySchoolStanding.name} is #${mySchoolStanding.rank} in ${regionLabel} — +${auraToPass.toLocaleString()} Aura passes #${nextRivalSchool.rank} ${nextRivalSchool.name}!`
+                  : `🏫 ${mySchoolStanding.name} is #1 in ${regionLabel} with ${mySchoolStanding.points.toLocaleString()} Aura — keep the lead!`
+                : 'Pick a school in your profile to preview its state standings and rival gap.'}
+            </p>
           </div>
-          <button type="button" className="fw-quiet" onClick={school ? onOpenLeaderboard : onOpenProfile}>{school ? 'Open standings' : 'Choose a school'}</button>
-        </div>
+          <div className="fw-rivalry-actions">
+            <button type="button" className="fw-button fw-button-lime" onClick={() => onPage('missions')}>Climb with Missions</button>
+            <button type="button" className="fw-quiet" onClick={school ? onOpenLeaderboard : onOpenProfile}>{school ? 'Open standings' : 'Choose a school'}</button>
+          </div>
+        </section>
       </>}
 
       <section className="fw-mission-section" aria-labelledby="mission-list-heading">
@@ -159,9 +217,10 @@ export function HomeView({
   );
 }
 
-function ReviewCard({ mission, nextReview, onReview, onBrowse }: {
+function ReviewCard({ mission, nextReview, accountId, onReview, onBrowse }: {
   mission: Mission | undefined;
   nextReview: string | null;
+  accountId?: string;
   onReview: Props['onReview'];
   onBrowse: () => void;
 }) {
@@ -171,12 +230,22 @@ function ReviewCard({ mission, nextReview, onReview, onBrowse }: {
   function check() {
     if (selected === undefined || !mission) return;
     const correct = selected === mission.review.answer;
+    if (correct) {
+      soundFx.playSuccessChord();
+      triggerConfetti({ particleCount: 60 });
+    } else {
+      soundFx.playFailureBuzzer();
+    }
     setResult({ correct, explanation: mission.review.explanation });
     onReview(mission.id, correct);
   }
 
   return (
     <article className="fw-panel fw-player-card">
+      <div className="fw-daily-guide">
+        <Tuck className="fw-tuck-guide" mood={result ? (result.correct ? 'celebrate' : 'encourage') : 'observe'} accountId={accountId} />
+        <p className="fw-meta">{result ? (result.correct ? 'Sharp recall!' : 'Let’s lock that in for next time.') : 'Tuck is ready for your quick review.'}</p>
+      </div>
       {result ? <>
         <h2>{result.correct ? 'Nice recall.' : 'Worth another try.'}</h2>
         <p role="status" className="fw-feedback">{result.explanation}</p>

@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Card } from '../../components/common/Card';
 import { TabOverviewModal } from '../../components/common/TabOverviewModal';
+import { Tuck, TuckMood } from '../home/Tuck';
 import {
   EquityPoint,
   PortfolioViewProps,
@@ -202,17 +203,24 @@ export function PortfolioView({
     return effectiveInitialCash;
   }, [cashProp, portfolio?.cash, effectiveInitialCash]);
 
+  const resolvePositionMarketValue = (pos: Position): number => {
+    const shares = pos.quantity || 0;
+    const mktPrice = parseAmount(pos.market_price, 0);
+    const parsedMktVal = parseAmount(pos.market_value, NaN);
+    return !Number.isNaN(parsedMktVal) && parsedMktVal > 0 ? parsedMktVal : shares * mktPrice;
+  };
+
   // 5. Total positions market value
   const totalPositionsMarketValue = useMemo(() => {
-    return effectivePositions.reduce((acc, pos) => {
-      const shares = pos.quantity || 0;
-      const mktPrice = parseAmount(pos.market_price, 0);
-      const mktVal = parseAmount(pos.market_value, shares * mktPrice);
-      return acc + mktVal;
-    }, 0);
+    return effectivePositions.reduce(
+      (acc, pos) => acc + resolvePositionMarketValue(pos),
+      0
+    );
   }, [effectivePositions]);
   const shockedPosition = effectivePositions.find(({ symbol }) => symbol === shockAsset);
-  const shockedValue = shockedPosition ? parseAmount(shockedPosition.market_value, 0) : totalPositionsMarketValue;
+  const shockedValue = shockedPosition
+    ? resolvePositionMarketValue(shockedPosition)
+    : totalPositionsMarketValue;
   const shockLoss = shockedValue * shock / 100;
 
   // 6. Total Equity
@@ -221,6 +229,30 @@ export function PortfolioView({
     if (portfolio?.total_equity !== undefined) return parseAmount(portfolio.total_equity, 0);
     return effectiveCash + totalPositionsMarketValue;
   }, [totalEquityProp, portfolio?.total_equity, effectiveCash, totalPositionsMarketValue]);
+
+  const postShockEquity = Math.max(0, effectiveTotalEquity - shockLoss);
+  const survivalScore =
+    effectiveTotalEquity > 0
+      ? Math.max(0, Math.min(100, Math.round((postShockEquity / effectiveTotalEquity) * 100)))
+      : 100;
+  const shockTuck: { mood: TuckMood; text: string; badgeClass: string } =
+    survivalScore >= 90
+      ? {
+          mood: 'celebrate',
+          text: 'Cash cushion holds strong! Your portfolio barely flinches.',
+          badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+        }
+      : survivalScore >= 75
+      ? {
+          mood: 'observe',
+          text: 'Steady footing — diversification or cash keeps the dip manageable.',
+          badgeClass: 'bg-amber-100 text-amber-900 border-amber-300',
+        }
+      : {
+          mood: 'encourage',
+          text: 'Big drop alert! Keeping extra cash or spreading across stocks softens the hit.',
+          badgeClass: 'bg-rose-100 text-rose-900 border-rose-300',
+        };
 
   // 7. Realized & Unrealized P&L
   const effectiveRealizedPnl = useMemo(() => {
@@ -427,10 +459,22 @@ export function PortfolioView({
               <input id="portfolio-shock" className="mt-2 w-full max-w-sm accent-violet-700" type="range" min="0" max="50" step="1" value={shock} onChange={(event) => setShock(Number(event.target.value))} />
               <p className="text-sm text-slate-600">Cash stays constant. This is a sensitivity check, not a forecast.</p>
             </div>
-            <div className="rounded-xl bg-violet-50 px-4 py-2">
-              <p className="text-sm">Value after shock</p>
-              <output htmlFor="portfolio-shock" className="text-xl font-bold">{formatUSD(effectiveTotalEquity - shockLoss)}</output>
+            <div className="rounded-xl bg-violet-50 px-4 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-medium text-slate-700">Value after shock</p>
+                <span
+                  data-testid="shock-survival-score"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold border ${shockTuck.badgeClass}`}
+                >
+                  Survival Score: {survivalScore}%
+                </span>
+              </div>
+              <output htmlFor="portfolio-shock" className="block text-xl font-bold">{formatUSD(postShockEquity)}</output>
               <p className="text-sm text-slate-600">Change: {formatUSD(-shockLoss)}</p>
+              <div className="flex items-center gap-2 pt-1 border-t border-violet-200/70" data-testid="shock-tuck-reaction">
+                <Tuck mood={shockTuck.mood} className="w-8 h-8 object-contain shrink-0" />
+                <p className="text-xs font-medium text-slate-700 leading-snug">{shockTuck.text}</p>
+              </div>
             </div>
           </div>
         ) : <p className="mt-2 text-sm text-slate-600">Add a holding in the Trade Lab, then return to test how a drop would affect your practice portfolio.</p>}
@@ -666,12 +710,20 @@ export function PortfolioView({
                       role="button"
                       aria-label={`Session ${pt.session_date}: ${formatUSD(pt.total_equity)}`}
                       data-testid={`equity-point-${pt.session_date}`}
-                      className="cursor-pointer transition-all hover:scale-125 focus:scale-125 focus:outline-none"
+                      className="cursor-pointer transition-all hover:scale-125 focus:scale-125 focus-visible:stroke-[#5637ca] focus-visible:stroke-[3]"
                       onMouseEnter={() => setActivePoint(pt)}
                       onMouseLeave={() => setActivePoint(null)}
                       onFocus={() => setActivePoint(pt)}
                       onBlur={() => setActivePoint(null)}
                       onClick={() => setActivePoint(pt)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setActivePoint(pt);
+                        } else if (e.key === 'Escape') {
+                          setActivePoint(null);
+                        }
+                      }}
                     />
                     {/* Session date label below point */}
                     <text

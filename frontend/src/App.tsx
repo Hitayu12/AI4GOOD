@@ -2,7 +2,7 @@ import { PageLoading } from './components/common/PageLoading';
 import { LatestTrade } from './features/trading/TradeProgress';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClient, defaultApiClient } from './api/client';
-import { EquityPoint, Position, type SchoolAffiliation, User } from './api/types';
+import { ApiError, EquityPoint, Position, type SchoolAffiliation, User } from './api/types';
 import { CelebrationConfetti } from './components/common/CelebrationConfetti';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AuraHubModal, addAuraPoints, loadAuraState, saveAuraState } from './features/aura';
@@ -36,7 +36,7 @@ const ConnectedTradeView = lazy(() => import('./features/trading/ConnectedTradeV
 const DailyPracticeView = lazy(() => import('./features/home/DailyPracticeView').then(({ DailyPracticeView }) => ({ default: DailyPracticeView })));
 
 type Page = CampaignPage | Lab | 'profile' | 'leaderboards' | 'status' | 'auth' | 'daily' | 'auth-callback';
-type Extra = 'progress' | 'reward' | null;
+type Extra = 'progress' | 'shop' | 'reward' | null;
 type NavItem<T extends Page> = { id: T; label: string; path: string };
 
 const pagePaths: Record<Page, string> = {
@@ -118,6 +118,49 @@ function Icon({ path }: { path: string }) {
   return <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>;
 }
 
+function ViewSkeletonLoader({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-label={`Loading ${label}`}
+      className="fw-panel p-6 sm:p-8 space-y-6 animate-pulse"
+      data-testid="view-skeleton-loader"
+    >
+      <div className="flex items-center justify-between gap-4 border-b border-[#e8e4f1] pb-4">
+        <div className="space-y-2">
+          <div className="h-3 w-28 rounded-full bg-[#ece6fa]" />
+          <div className="h-7 w-48 sm:w-64 rounded-xl bg-[#dfd5f8]" />
+        </div>
+        <div className="h-9 w-24 rounded-xl bg-[#f0eaff]" />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="h-28 rounded-2xl bg-[#faf8ff] border border-[#e8e4f1] p-4 space-y-3">
+          <div className="h-3 w-16 rounded bg-[#ece6fa]" />
+          <div className="h-6 w-24 rounded bg-[#dfd5f8]" />
+          <div className="h-2.5 w-32 rounded bg-[#ece6fa]" />
+        </div>
+        <div className="h-28 rounded-2xl bg-[#faf8ff] border border-[#e8e4f1] p-4 space-y-3">
+          <div className="h-3 w-20 rounded bg-[#ece6fa]" />
+          <div className="h-6 w-28 rounded bg-[#dfd5f8]" />
+          <div className="h-2.5 w-36 rounded bg-[#ece6fa]" />
+        </div>
+        <div className="h-28 rounded-2xl bg-[#faf8ff] border border-[#e8e4f1] p-4 space-y-3">
+          <div className="h-3 w-14 rounded bg-[#ece6fa]" />
+          <div className="h-6 w-20 rounded bg-[#dfd5f8]" />
+          <div className="h-2.5 w-28 rounded bg-[#ece6fa]" />
+        </div>
+      </div>
+      <div className="h-44 rounded-2xl bg-[#fcfbff] border border-[#e8e4f1] p-5 space-y-3.5">
+        <div className="h-4 w-36 rounded bg-[#ded5f5]" />
+        <div className="h-3 w-full rounded bg-[#f3effa]" />
+        <div className="h-3 w-4/5 rounded bg-[#f3effa]" />
+        <div className="h-3 w-3/5 rounded bg-[#f3effa]" />
+      </div>
+      <span className="sr-only">Loading {label}…</span>
+    </div>
+  );
+}
+
 function AppContent() {
   const [page, setPage] = useState(readPage);
   const [orderTiming, setOrderTiming] = useState(() => new URLSearchParams(window.location.search).get('exercise') === 'order-timing');
@@ -164,11 +207,26 @@ function AppContent() {
   const toolsButton = useRef<HTMLButtonElement>(null);
   const { notify } = useNotifications();
 
-  function restoreLocalLearning(accountId?: string) {
+  const restoreLocalLearning = useCallback((accountId?: string) => {
     setProgress(loadCampaign(accountId));
     setCheckpoint(loadCheckpoint(accountId));
     setAura(loadAuraState(accountId));
-  }
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    accountApiClient.forgetSession();
+    accountApiClient.setToken(null);
+    defaultApiClient.setToken(null);
+    setUser(null);
+    setProfile(loadProfile());
+    restoreLocalLearning();
+    setMission(undefined);
+    setLabMission(undefined);
+    setPreset(undefined);
+    setPortfolioExample(undefined);
+    setExtras(null);
+    setSessionExpiry(undefined);
+  }, [accountApiClient, restoreLocalLearning]);
 
   useEffect(() => {
     try { localStorage.removeItem('futureworth_auth_session_v1'); } catch { /* Browser storage may be unavailable. */ }
@@ -210,25 +268,14 @@ function AppContent() {
       setSessionExpiry(expiry);
     });
     return () => { active = false; };
-  }, [accountApiClient]);
+  }, [accountApiClient, restoreLocalLearning]);
 
   useEffect(() => {
     if (sessionExpiry === undefined) return;
     const request = new AbortController();
     let expiryTimer: number | undefined;
-    const expire = () => {
-      accountApiClient.setToken(null);
-      accountApiClient.forgetSession();
-      defaultApiClient.setToken(null);
-      setUser(null);
-      setProfile(loadProfile());
-      restoreLocalLearning();
-      setMission(undefined);
-      setLabMission(undefined);
-      setPreset(undefined);
-      setPortfolioExample(undefined);
-      setExtras(null);
-      setSessionExpiry(undefined);
+    const checkExpiry = () => {
+      if (Date.now() >= sessionExpiry) handleSessionExpired();
     };
     const timer = window.setTimeout(async () => {
       if (accountApiClient.invitationOnly) {
@@ -244,14 +291,18 @@ function AppContent() {
           }
         } catch { /* Leave the current access token usable until it expires. */ }
       }
-      if (!request.signal.aborted) expiryTimer = window.setTimeout(expire, Math.max(0, sessionExpiry - Date.now()));
+      if (!request.signal.aborted) expiryTimer = window.setTimeout(checkExpiry, Math.max(0, sessionExpiry - Date.now()));
     }, Math.max(0, sessionExpiry - Date.now() - (accountApiClient.invitationOnly ? 30_000 : 0)));
+    window.addEventListener('focus', checkExpiry);
+    document.addEventListener('visibilitychange', checkExpiry);
     return () => {
       request.abort();
       window.clearTimeout(timer);
       window.clearTimeout(expiryTimer);
+      window.removeEventListener('focus', checkExpiry);
+      document.removeEventListener('visibilitychange', checkExpiry);
     };
-  }, [sessionExpiry, accountApiClient]);
+  }, [sessionExpiry, accountApiClient, handleSessionExpired]);
 
   const captureReplay = useCallback((snapshot: TradeReplay) => {
     const session = snapshot.simulation.current_session;
@@ -288,11 +339,28 @@ function AppContent() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [toolsOpen]);
   useEffect(() => {
-    const refresh = () => setNow(Date.now());
-    const timer = window.setInterval(refresh, 30_000);
+    const refresh = () => {
+      setNow(Date.now());
+      if (document.visibilityState !== 'hidden') {
+        const refreshed = loadAuraState(practiceOwner);
+        setAura((current) => (
+          JSON.stringify(current.quests) !== JSON.stringify(refreshed.quests) ||
+          current.points !== refreshed.points ||
+          current.streakDays !== refreshed.streakDays
+            ? refreshed
+            : current
+        ));
+      }
+    };
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     window.addEventListener('focus', refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, []);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [practiceOwner]);
   useEffect(() => {
     let active = true;
     const sync = () => queueMicrotask(() => { if (active) setAura(loadAuraState(practiceOwner)); });
@@ -385,13 +453,7 @@ function AppContent() {
   }
   async function signOut() {
     const revocation = accountApiClient.logout();
-    accountApiClient.forgetSession();
-    accountApiClient.setToken(null);
-    defaultApiClient.setToken(null);
-    setUser(null);
-    setSessionExpiry(undefined);
-    setProfile(loadProfile());
-    restoreLocalLearning();
+    handleSessionExpired();
     try { await revocation; }
     catch { notify({ type: 'warning', title: 'Signed out on this device', message: 'The service could not confirm token revocation.' }); }
   }
@@ -414,9 +476,19 @@ function AppContent() {
       return;
     }
     const sessionToken = accountApiClient.getToken();
-    const affiliation = await accountApiClient.setSchoolAffiliation(toAffiliation(next));
+    let affiliation: SchoolAffiliation;
+    try {
+      affiliation = await accountApiClient.setSchoolAffiliation(toAffiliation(next));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401 && sessionToken === accountApiClient.getToken()) {
+        handleSessionExpired();
+        notify({ type: 'warning', title: 'Session expired', message: 'Your session expired. Please sign in again.' });
+      }
+      throw error;
+    }
+    if (sessionToken !== accountApiClient.getToken()) return;
     const saved = saveProfile(withAffiliation(next, affiliation), user.id);
-    if (sessionToken === accountApiClient.getToken()) setProfile(saved);
+    setProfile(saved);
   }
   function toggleService() {
     defaultApiClient.setFixtureMode(!fixtureMode);
@@ -455,6 +527,10 @@ function AppContent() {
             {navButton(dailyNav)}
             {navButton(leaderboardNav)}
             {navButton(profileNav)}
+            <button type="button" className="fw-nav-button" onClick={() => { setToolsOpen(false); setExtras('shop'); }}>
+              <Icon path="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />
+              Aura Shop
+            </button>
           </nav>
           <nav aria-label="Practice tools" className="fw-nav-group">
             <p>Practice tools</p>
@@ -470,6 +546,9 @@ function AppContent() {
             <button type="button" className="fw-brand fw-mobile-brand" onClick={() => navigate('home')}>{brand}</button>
             <div className="fw-top-actions">
               <span className="fw-mode">{modeLabel}</span>
+              <button type="button" className="fw-quiet text-xs font-bold" onClick={() => setExtras('shop')} aria-label="Open Aura Shop">
+                🛍️ <span className="fw-shop-label">Aura Shop</span>
+              </button>
               <button type="button" className="fw-aura-chip" onClick={() => navigate('profile')} aria-label={`Open profile, ${aura.points.toLocaleString()} Aura, level ${aura.level}`}>
                 <span aria-hidden="true">{avatar.glyph}</span> {aura.points.toLocaleString()} <span className="fw-aura-label">Aura</span>
               </button>
@@ -514,7 +593,7 @@ function AppContent() {
                     setProgress((current) => recordReview(current, id, correct, checkedAt));
                   }}
                   onOpenTrade={() => navigate('trading')}
-                  onOpenAuraHub={() => setExtras('progress')}
+                  onOpenAuraHub={() => setExtras('shop')}
                   onOpenDailyDrop={() => setExtras('reward')}
                   onOpenLeaderboard={() => navigate('leaderboards', 'my-school')}
                   onOpenProfile={() => navigate('profile')}
@@ -530,7 +609,7 @@ function AppContent() {
                   onVoteAura={(points) => setAura(addAuraPoints(loadAuraState(practiceOwner), points, practiceOwner))}
                 />
               ) : page === 'daily' ? (
-                <Suspense fallback={<PageLoading label="Opening daily practice…" />}>
+                <Suspense fallback={<ViewSkeletonLoader label="daily practice" />}>
                   <DailyPracticeView key={`${practiceOwner}:${practiceDay}`} storageScope={practiceOwner} day={practiceDay} awards={aura.learningAwards}
                     onExit={() => navigate('home')} onReview={() => navigate('review')}
                     onComplete={(day) => {
@@ -567,6 +646,8 @@ function AppContent() {
                       <button type="button" className="fw-quiet" onClick={() => void toggleService()}>Use {fixtureMode ? 'connected service' : 'demo data'}</button>
                       {!fixtureMode && <button type="button" className="fw-quiet" onClick={() => void checkHealth()}>Check connection</button>}
                       <button type="button" className="fw-quiet" onClick={() => { soundFx.setMuted(!muted); setMuted(!muted); }}>{muted ? 'Enable sounds' : 'Mute sounds'}</button>
+                      <button type="button" className="fw-quiet" onClick={() => navigate('home')}>Back to Home</button>
+                      <button type="button" className="fw-quiet" onClick={() => navigate('missions')}>Open Missions</button>
                     </div>
                   </div>
                 </section>
@@ -594,8 +675,8 @@ function AppContent() {
                       </div>
                     </div>
                   )}
-                  <Suspense fallback={<PageLoading label={`Opening ${pageLabel.toLowerCase()}…`} />}>
-                    {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
+                  <Suspense fallback={<ViewSkeletonLoader label={pageLabel} />}>
+                    {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic ?? null} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
                     {page === 'calculator' && <CalculatorView key={`${practiceOwner}:${labMission?.id ?? 'calculator'}`} preset={preset} storageScope={practiceOwner} />}
                     {page === 'simulation' && <SimulationView key={practiceOwner} storageScope={practiceOwner} />}
                     {connectedTrading && (page === 'trading' || page === 'portfolio') && <ConnectedTradeView
@@ -627,6 +708,10 @@ function AppContent() {
       </div>
 
       {toolsOpen && <nav ref={mobileTools} aria-label="More practice tools" className="fw-mobile-tools" id="practice-tools">
+        <button type="button" className="fw-nav-button" onClick={() => { setToolsOpen(false); setExtras('shop'); }}>
+          <Icon path="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />
+          Aura Shop
+        </button>
         {navButton(leaderboardNav)}
         {labNav.map((item) => navButton(item))}
         {navButton({ id: 'status', label: 'Connection & settings', path: 'M3 12h4l2-7 4 14 2-7h6' })}
@@ -640,9 +725,9 @@ function AppContent() {
           <Icon path="M4 5h6v6H4zm10 0h6v6h-6zM4 15h6v6H4zm10 0h6v6h-6z" />Tools
         </button>
       </nav>
-      <AuraHubModal isOpen={extras === 'progress'} onClose={() => setExtras(null)} auraState={aura} onUpdateAura={updateAura} onNavigateTab={navigate}
+      <AuraHubModal isOpen={extras === 'progress' || extras === 'shop'} initialTab={extras === 'shop' ? 'shop' : 'overview'} accountId={practiceOwner} onClose={() => setExtras(null)} auraState={aura} onUpdateAura={updateAura} onNavigateTab={navigate}
         onOpenDailyDrop={() => setExtras('reward')} onOpenLeaderboard={() => navigate('leaderboards')} />
-      <DailyDropModal isOpen={extras === 'reward'} onClose={() => setExtras(null)} auraState={aura} onAuraStateChange={updateAura} />
+      <DailyDropModal isOpen={extras === 'reward'} accountId={practiceOwner} onClose={() => setExtras(null)} auraState={aura} onAuraStateChange={updateAura} />
       <SignInModal
         isOpen={isAuthModalOpen && !user && page !== 'auth'}
         onClose={() => setIsAuthModalOpen(false)}

@@ -42,6 +42,61 @@ class QuestTrackerService {
     }
   }
 
+  private tryUnlockBadge(
+    state: AuraState,
+    badgeId: string,
+    badgeTitle: string,
+    accountId?: string
+  ): AuraState {
+    const { updatedState, earnedBonus } = unlockBadge(state, badgeId, accountId);
+    if (earnedBonus > 0) {
+      this.dispatchEvent<BadgeEventDetail>(BADGE_UNLOCKED_EVENT, {
+        badgeId,
+        badgeTitle,
+        earnedBonus,
+      });
+    }
+    return updatedState;
+  }
+
+  private finalizeUpdate(oldState: AuraState, state: AuraState, accountId?: string): AuraState {
+    let nextState = state;
+    const hadInfiniteRizz = oldState.badges.find((b) => b.id === 'badge-infinite-rizz')?.unlocked ?? false;
+    const infiniteRizzBadge = nextState.badges.find((b) => b.id === 'badge-infinite-rizz');
+
+    if (nextState.points >= 10000 && infiniteRizzBadge && !infiniteRizzBadge.unlocked) {
+      nextState = this.tryUnlockBadge(nextState, 'badge-infinite-rizz', 'Infinite Aura Mogul 👑', accountId);
+    } else if (!hadInfiniteRizz && infiniteRizzBadge?.unlocked) {
+      this.dispatchEvent<BadgeEventDetail>(BADGE_UNLOCKED_EVENT, {
+        badgeId: 'badge-infinite-rizz',
+        badgeTitle: 'Infinite Aura Mogul 👑',
+        earnedBonus: infiniteRizzBadge.auraBonus,
+      });
+    }
+
+    saveAuraState(nextState, accountId);
+    this.checkLevelUp(oldState, nextState);
+    return nextState;
+  }
+
+  private hasStoredSimulationPositions(accountId?: string): boolean {
+    if (typeof window === 'undefined' || !accountId) return false;
+    try {
+      const raw = localStorage.getItem(`fw-practice:v1:market-replay:${accountId}`);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return false;
+      const activeId = typeof parsed.activeSimulationId === 'string' ? parsed.activeSimulationId : '';
+      const wallets = parsed.wallets && typeof parsed.wallets === 'object' ? parsed.wallets : null;
+      if (!wallets) return false;
+      const activeWallet = activeId && wallets[activeId] ? wallets[activeId] : null;
+      const positions = activeWallet?.positions ?? [];
+      return Array.isArray(positions) && positions.length > 0 && positions.some((p: { quantity?: number }) => Number(p?.quantity ?? 0) > 0);
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Called when a paper trade is placed or executed
    */
@@ -63,18 +118,9 @@ class QuestTrackerService {
     }
 
     // Unlock Sigma Scalper badge
-    const { updatedState: afterBadge, earnedBonus } = unlockBadge(state, 'badge-sigma-scalper', accountId);
-    if (earnedBonus > 0) {
-      state = afterBadge;
-      this.dispatchEvent<BadgeEventDetail>(BADGE_UNLOCKED_EVENT, {
-        badgeId: 'badge-sigma-scalper',
-        badgeTitle: 'Sigma Scalper 🗿',
-        earnedBonus,
-      });
-    }
+    state = this.tryUnlockBadge(state, 'badge-sigma-scalper', 'Sigma Scalper 🗿', accountId);
 
-    saveAuraState(state, accountId);
-    this.checkLevelUp(currentState, state);
+    this.finalizeUpdate(currentState, state, accountId);
   }
 
   /**
@@ -98,38 +144,59 @@ class QuestTrackerService {
       triggerConfetti({ particleCount: 80 });
     }
 
-    if (scorePct >= 100) {
-      const { updatedState: afterBadge, earnedBonus } = unlockBadge(state, 'badge-zero-leak', accountId);
-      if (earnedBonus > 0) {
-        state = afterBadge;
-        this.dispatchEvent<BadgeEventDetail>(BADGE_UNLOCKED_EVENT, {
-          badgeId: 'badge-zero-leak',
-          badgeTitle: 'Zero Lookahead Oracle 🔮',
-          earnedBonus,
-        });
-      }
+    const { updatedState: afterWeekly, earnedAura: weeklyAura } = completeQuest(
+      state,
+      'quest-weekly-scholar',
+      accountId
+    );
+    if (weeklyAura > 0) {
+      state = afterWeekly;
+      this.dispatchEvent<QuestEventDetail>(QUEST_COMPLETED_EVENT, {
+        questId: 'quest-weekly-scholar',
+        questTitle: 'Weekly Mastery Challenge',
+        earnedAura: weeklyAura,
+      });
     }
 
-    saveAuraState(state, accountId);
-    this.checkLevelUp(currentState, state);
+    if (scorePct >= 100) {
+      state = this.tryUnlockBadge(state, 'badge-zero-leak', 'Market Mastery Oracle 🔮', accountId);
+    }
+
+    this.finalizeUpdate(currentState, state, accountId);
   }
 
   /**
-   * Called when historical simulation advances
+   * Called when historical simulation advances.
+   * Tracks multi-session holding to unlock Diamond Hands after 3+ sessions holding positions.
    */
-  public recordSimulationAdvance(accountId?: string): void {
+  public recordSimulationAdvance(accountId?: string, hasPositions?: boolean): void {
     const currentState = loadAuraState(accountId);
-    const { updatedState, earnedAura } = completeQuest(currentState, 'quest-sim', accountId);
+    let state = currentState;
+
+    const { updatedState: afterQuest, earnedAura } = completeQuest(state, 'quest-sim', accountId);
     if (earnedAura > 0) {
-      saveAuraState(updatedState, accountId);
+      state = afterQuest;
       this.dispatchEvent<QuestEventDetail>(QUEST_COMPLETED_EVENT, {
         questId: 'quest-sim',
         questTitle: 'Advance Historical Session',
         earnedAura,
       });
       soundFx.playCoinPing();
-      this.checkLevelUp(currentState, updatedState);
     }
+
+    const holdingPosition = hasPositions !== undefined ? hasPositions : this.hasStoredSimulationPositions(accountId);
+    if (holdingPosition) {
+      const nextSessionsHeld = (state.simulationSessionsHeld ?? 0) + 1;
+      state = {
+        ...state,
+        simulationSessionsHeld: nextSessionsHeld,
+      };
+      if (nextSessionsHeld >= 3) {
+        state = this.tryUnlockBadge(state, 'badge-diamond-hands', 'Diamond Hands 💎', accountId);
+      }
+    }
+
+    this.finalizeUpdate(currentState, state, accountId);
   }
 
   /**
@@ -149,22 +216,34 @@ class QuestTrackerService {
       });
     }
 
-    const { updatedState: afterBadge, earnedBonus } = unlockBadge(state, 'badge-compound-king', accountId);
-    if (earnedBonus > 0) {
-      state = afterBadge;
-      this.dispatchEvent<BadgeEventDetail>(BADGE_UNLOCKED_EVENT, {
-        badgeId: 'badge-compound-king',
-        badgeTitle: 'Compound King 🧋',
-        earnedBonus,
-      });
-    }
+    state = this.tryUnlockBadge(state, 'badge-compound-king', 'Compound King 🧋', accountId);
 
     if (state.points !== currentState.points) {
-      saveAuraState(state, accountId);
       soundFx.playCoinPing();
       triggerConfetti({ particleCount: 50 });
-      this.checkLevelUp(currentState, state);
+      this.finalizeUpdate(currentState, state, accountId);
     }
+  }
+
+  /**
+   * Called when AI Financial Tutor is consulted
+   */
+  public recordTutorUsed(accountId?: string): void {
+    const currentState = loadAuraState(accountId);
+    let state = currentState;
+
+    const { updatedState: afterQuest, earnedAura } = completeQuest(state, 'quest-tutor', accountId);
+    if (earnedAura > 0) {
+      state = afterQuest;
+      this.dispatchEvent<QuestEventDetail>(QUEST_COMPLETED_EVENT, {
+        questId: 'quest-tutor',
+        questTitle: 'Consult AI Financial Tutor',
+        earnedAura,
+      });
+      soundFx.playCoinPing();
+    }
+
+    this.finalizeUpdate(currentState, state, accountId);
   }
 }
 

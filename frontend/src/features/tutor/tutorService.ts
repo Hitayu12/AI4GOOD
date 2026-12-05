@@ -11,34 +11,34 @@ export const MAX_TUTOR_MESSAGE_LENGTH = 2000;
 
 export const QUICK_PROMPTS: TutorQuickPrompt[] = [
   {
+    id: 'explain-cds',
+    label: 'Explain CDs in 15 sec',
+    prompt: 'Explain CDs in 15 sec — when would I actually use one?',
+    topic: 'Cash Equivalents',
+  },
+  {
+    id: 'open-hysa',
+    label: 'Should I open a HYSA?',
+    prompt: 'Should I open a HYSA for my savings goal?',
+    topic: 'Cash Equivalents',
+  },
+  {
+    id: 'whats-etf',
+    label: "What's an ETF?",
+    prompt: "What's an ETF, and how is it different from buying one stock?",
+    topic: 'Equities',
+  },
+  {
     id: 'compound-interest',
-    label: 'Compound Interest',
+    label: 'How compounding snowballs',
     prompt: 'How does compound interest work, and how does the monthly savings calculator apply it?',
     topic: 'Calculators',
   },
   {
-    id: 'etf-vs-stock',
-    label: 'ETF vs Single Stock',
-    prompt: 'What is the structural difference between buying an ETF like SPY versus buying an individual stock like AAPL?',
-    topic: 'Equities',
-  },
-  {
-    id: 'hysa-vs-cd',
-    label: 'HYSA vs CD',
-    prompt: 'When should a saver choose a High-Yield Savings Account over a Certificate of Deposit?',
-    topic: 'Cash Equivalents',
-  },
-  {
     id: 'order-execution',
-    label: 'Next-Session Execution',
+    label: 'Why orders fill at next open',
     prompt: 'Why does my paper trading order fill at the next session open price instead of immediately?',
     topic: 'Simulation Mechanics',
-  },
-  {
-    id: 'cost-basis',
-    label: 'Weighted-Average Cost Basis',
-    prompt: 'How is weighted-average cost basis calculated when selling only part of an existing position?',
-    topic: 'Portfolio Accounting',
   },
 ];
 

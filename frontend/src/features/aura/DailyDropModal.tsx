@@ -1,6 +1,7 @@
 import { useState, useId, useEffect } from 'react';
 import { AuraState } from './auraTypes';
-import { computeTier, saveAuraState } from './auraService';
+import { applyInfiniteRizzCheck, computeTier, loadAuraState, saveAuraState, todayISO } from './auraService';
+import { learnerStorageKey } from '../practiceStorage';
 import { soundFx } from '../gamification/soundFxService';
 import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 import { useModalFocus } from '../../components/common/useModalFocus';
@@ -11,6 +12,7 @@ export interface DailyDropModalProps {
   auraState: AuraState;
   onAuraStateChange?: (updated: AuraState) => void;
   onUpdateAura?: (updated: AuraState) => void;
+  accountId?: string;
 }
 
 interface DropOutcome {
@@ -70,12 +72,13 @@ export function DailyDropModal({
   auraState,
   onAuraStateChange,
   onUpdateAura,
+  accountId,
 }: DailyDropModalProps) {
   const titleId = useId();
   const descId = useId();
   const dialogRef = useModalFocus(isOpen, onClose);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayISO();
   const isAlreadyClaimed = auraState.lastLuckyDropDate === todayStr;
 
   const [selectedCardIdx, setSelectedCardIdx] = useState<number | null>(null);
@@ -86,12 +89,15 @@ export function DailyDropModal({
       setSelectedCardIdx(null);
       setRevealedOutcomes(null);
     }
-  }, [isOpen, isAlreadyClaimed]);
+  }, [isOpen, isAlreadyClaimed, accountId]);
 
   if (!isOpen) return null;
 
   const handlePickCard = (cardIdx: number) => {
-    if (selectedCardIdx !== null || isAlreadyClaimed) return;
+    const storageKey = learnerStorageKey('ai4good_aura_state_v1', accountId);
+    const hasStored = typeof window !== 'undefined' && localStorage.getItem(storageKey) !== null;
+    const latestState = hasStored ? loadAuraState(accountId) : auraState;
+    if (selectedCardIdx !== null || isAlreadyClaimed || latestState.lastLuckyDropDate === todayStr) return;
 
     soundFx.playMysteryCardFlip();
 
@@ -125,23 +131,28 @@ export function DailyDropModal({
     setRevealedOutcomes(outcomes);
 
     // Apply reward to Aura state
-    const newPoints = auraState.points + chosenOutcome.points;
+    const newPoints = latestState.points + chosenOutcome.points;
     const tierInfo = computeTier(newPoints);
     const newMultiplier = chosenOutcome.multiplierBoost
-      ? Math.max(auraState.multiplier, chosenOutcome.multiplierBoost)
-      : auraState.multiplier;
+      ? Math.max(latestState.multiplier, chosenOutcome.multiplierBoost)
+      : latestState.multiplier;
+    const shouldUnlockLuckyBull = chosenOutcome.tier === 'Epic' || chosenOutcome.tier === 'Legendary';
+    const updatedBadges = shouldUnlockLuckyBull
+      ? latestState.badges.map((b) => (b.id === 'badge-lucky-bull' ? { ...b, unlocked: true } : b))
+      : latestState.badges;
 
-    const updatedState: AuraState = {
-      ...auraState,
+    const updatedState = applyInfiniteRizzCheck({
+      ...latestState,
       points: newPoints,
       multiplier: newMultiplier,
       lastLuckyDropDate: todayStr,
       tier: tierInfo.tier,
       level: tierInfo.level,
       nextTierPoints: tierInfo.nextTierPoints,
-    };
+      badges: updatedBadges,
+    });
 
-    if (!onAuraStateChange && !onUpdateAura) saveAuraState(updatedState);
+    saveAuraState(updatedState, accountId);
     onAuraStateChange?.(updatedState);
     onUpdateAura?.(updatedState);
 
@@ -183,7 +194,7 @@ export function DailyDropModal({
                 </span>
               </div>
               <p id={descId} className="text-xs text-slate-400 mt-0.5">
-                Pick one card for a virtual Aura reward. A new reward opens at midnight UTC.
+                Pick one card for a virtual Aura reward. A new reward opens at midnight local time.
               </p>
             </div>
           </div>
@@ -273,7 +284,7 @@ export function DailyDropModal({
             <span className="text-slate-300">
               {isAlreadyClaimed ? (
                 <>
-                  <strong className="text-white">Already claimed today!</strong> Refreshes tomorrow at midnight UTC.
+                  <strong className="text-white">Already claimed today!</strong> Refreshes tomorrow at midnight local time.
                 </>
               ) : selectedCardIdx !== null ? (
                 <>

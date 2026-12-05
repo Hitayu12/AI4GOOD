@@ -192,7 +192,7 @@ export const QUIZZES: Record<string, Quiz> = {
           },
           {
             id: 'opt_c',
-            text: 'Purchasing power decreases because the real rate of return is negative (-1.75%), meaning prices rise faster than the interest earned.',
+            text: 'Purchasing power decreases because the approximate real rate of return is negative (-1.75% using 4.25% − 6.00%), meaning prices rise faster than the interest earned.',
           },
           {
             id: 'opt_d',

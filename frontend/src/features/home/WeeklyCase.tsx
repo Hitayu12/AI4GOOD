@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { Options } from './MissionPlayer';
+import { Tuck } from './Tuck';
+import { soundFx } from '../gamification/soundFxService';
+import { triggerConfetti } from '../../components/common/CelebrationConfetti';
 
 export const WEEKLY_POINTS = 75;
 const weekMs = 7 * 24 * 60 * 60 * 1000;
@@ -57,6 +60,10 @@ export function WeeklyCase({ now, completed, onCorrect }: {
       </header>
       {!open && <p className="fw-meta">{completed ? 'Completed this week. A new case opens Monday (UTC).' : 'A short decision that changes each week.'}</p>}
       {open && <>
+        <div className="fw-daily-guide">
+          <Tuck className="fw-tuck-guide" mood={checked ? (correct ? 'celebrate' : 'encourage') : 'observe'} />
+          <p className="fw-meta">{checked ? (correct ? 'Nice call — solid reasoning!' : 'Good try — review the trade-off below.') : 'Take your best shot at this week’s case.'}</p>
+        </div>
         <Options name="weekly-case" prompt={question.prompt} options={question.options} disabled={checked} selected={selection} onSelect={setSelection} />
         {checked && <p role="status" className={`fw-feedback ${correct ? 'fw-mint' : 'fw-peach'}`}>{question.explanation}</p>}
         {checked ? (
@@ -64,7 +71,13 @@ export function WeeklyCase({ now, completed, onCorrect }: {
         ) : (
           <button type="button" className="fw-button" disabled={selection === undefined} onClick={() => {
             setChecked(true);
-            if (correct && !completed) onCorrect(weeklyCaseKey(now));
+            if (correct) {
+              soundFx.playSuccessChord();
+              triggerConfetti({ particleCount: 70 });
+              if (!completed) onCorrect(weeklyCaseKey(now));
+            } else {
+              soundFx.playFailureBuzzer();
+            }
           }}>Check my answer</button>
         )}
       </>}
