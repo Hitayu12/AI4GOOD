@@ -8,6 +8,7 @@ from alembic.config import Config
 from argon2 import PasswordHasher
 from fastapi import Depends
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -55,6 +56,60 @@ def login(client, email="first@example.com", password=PASSWORD):
 
 def headers(token):
     return {"Authorization": f"Bearer {token}"}
+
+
+def test_supabase_session_protects_connected_api(client, auth_app, monkeypatch):
+    legacy = register(client)
+    legacy_token = login(client)
+    settings = auth_app.state.settings
+    auth_app.state.settings = Settings(
+        database_url=settings.database_url,
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="sb_publishable_test",
+    )
+    learner_id = "e0867ad9-9f27-49d8-8889-c098d56b8e10"
+    linked_id = "e0867ad9-9f27-49d8-8889-c098d56b8e11"
+
+    def verify(url, *, headers, timeout):
+        assert url == "https://example.supabase.co/auth/v1/user"
+        assert headers["apikey"] == "sb_publishable_test"
+        if headers["Authorization"] == "Bearer linked-learner-token":
+            return httpx.Response(200, json={"id": linked_id, "email": legacy["email"], "is_anonymous": False})
+        if headers["Authorization"] != "Bearer invited-learner-token":
+            return httpx.Response(401)
+        return httpx.Response(200, json={"id": learner_id, "email": "learner@example.com", "is_anonymous": False})
+
+    monkeypatch.setattr("app.auth.httpx.get", verify)
+    credentials = {"email": legacy["email"], "password": PASSWORD}
+    assert client.post("/api/v1/auth/register", json=credentials).status_code == 403
+    assert client.post("/api/v1/auth/login", json=credentials).status_code == 403
+    assert client.get("/api/v1/progress", headers=headers(legacy_token)).status_code == 401
+    learner_headers = headers("invited-learner-token")
+    assert client.get("/api/v1/auth/me", headers=learner_headers).json() == {
+        "id": learner_id, "email": "learner@example.com",
+    }
+    assert client.get("/api/v1/progress", headers=learner_headers).status_code == 200
+    with auth_app.state.sessions() as session:
+        assert session.get(User, learner_id).email == "learner@example.com"
+    linked_headers = headers("linked-learner-token")
+    assert client.get("/api/v1/auth/me", headers=linked_headers).status_code == 409
+    with auth_app.state.sessions() as session:
+        session.get(User, legacy["id"]).supabase_user_id = linked_id
+        session.commit()
+    assert client.get("/api/v1/auth/me", headers=linked_headers).json() == legacy
+    quiz_id = "quiz-cd-basics"
+    catalog = auth_app.state.catalog
+    quiz = catalog.quizzes[quiz_id]
+    keys = catalog.scoring[quiz_id].answerKey
+    submission = client.post(
+        f"/api/v1/quizzes/{quiz_id}/attempts",
+        headers={**linked_headers, "Idempotency-Key": "linked-account-test"},
+        json={"quiz_version": quiz.version, "answers": [
+            {"question_id": question.id, "option_id": keys[question.id]} for question in quiz.questions
+        ]},
+    )
+    assert submission.status_code == 200
+    assert all(item["correct"] for item in submission.json()["feedback"])
 
 
 def test_register_normalize_hash_and_duplicate(client, auth_app):

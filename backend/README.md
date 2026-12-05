@@ -39,6 +39,20 @@ No database, credentials, auth bypass, or frontend is required for Phase 1.
 See ../docs/API_CONTRACT.md for the interface and Phase 3 bounds. The health
 endpoint reports process liveness, not database readiness.
 
+## FutureWorth connected-service mode
+
+For the invitation-only app, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in
+the backend process environment. Use the same values as the frontend's
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Run the migrations
+and start the backend on port 8000 using the commands above and below. Sign
+in to the frontend and select **Use connected service** in **Settings** to
+try server-scored quizzes and account progress.
+
+FastAPI verifies Supabase bearer tokens with the project's Auth API and
+uses the verified account UUID for its existing SQLite data. Set both
+variables to enable this mode and close the backend's password signup and
+login routes. Existing local-password accounts with the same email require
+an explicit data migration before they can be used in this mode.
 
 ## Phase 2: database and migrations
 

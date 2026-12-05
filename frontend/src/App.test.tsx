@@ -3,6 +3,53 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { DAILY_AURA, dailyLesson, localPracticeDay } from './features/home/dailyPractice';
 
+describe('FutureWorth invitations', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', '');
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('accepts a dashboard invite at the Site URL and signs in with the new password', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test');
+    window.history.replaceState(null, '', '/#access_token=invite-token&refresh_token=refresh-token&type=invite');
+    const email = 'learner@example.test';
+    const password = 'example passphrase';
+    const account = { id: 'supabase-learner', email };
+    const fetchAuth = vi.fn()
+      .mockResolvedValueOnce(Response.json(account))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ access_token: 'learner-token', expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json(account))
+      .mockResolvedValueOnce(Response.json(account));
+    vi.stubGlobal('fetch', fetchAuth);
+
+    render(<App />);
+    expect(window.location.pathname).toBe('/auth/callback');
+    expect(window.location.hash).toBe('');
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: password } });
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: password } });
+    fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
+    await screen.findByRole('heading', { name: 'Your password is set' });
+    const [updateUrl, update] = fetchAuth.mock.calls[0];
+    expect(updateUrl.href).toBe('https://example.supabase.co/auth/v1/user');
+    expect(update.headers.get('Authorization')).toBe('Bearer invite-token');
+    expect(JSON.parse(update.body)).toEqual({ password });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to sign in' }));
+    expect(screen.queryByRole('button', { name: 'Create a FutureWorth account' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: email } });
+    fireEvent.change(screen.getByLabelText('FutureWorth password'), { target: { value: password } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByText(email, { exact: false });
+    const [loginUrl, login] = fetchAuth.mock.calls[2];
+    expect(loginUrl.href).toBe('https://example.supabase.co/auth/v1/token?grant_type=password');
+    expect(JSON.parse(login.body)).toEqual({ email, password });
+  });
+});
+
 describe('FutureWorth learning journey', () => {
   beforeEach(() => {
     localStorage.clear();

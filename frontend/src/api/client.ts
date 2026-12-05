@@ -51,6 +51,17 @@ function checkAuthTransport(url: string) {
 export interface ApiClientConfig {
   baseUrl?: string;
   fixtureMode?: boolean;
+  supabase?: { url: string; publishableKey: string };
+}
+
+type SupabaseUser = User & { user_metadata?: Record<string, unknown> };
+
+function readSupabaseAffiliation({ user_metadata }: SupabaseUser): SchoolAffiliation {
+  const { school_name, state_code } = user_metadata ?? {};
+  return {
+    school_name: typeof school_name === 'string' ? school_name : null,
+    state_code: typeof state_code === 'string' ? state_code : null,
+  };
 }
 
 export function generateIdempotencyKey(): string {
@@ -65,7 +76,7 @@ export class ApiClient {
   public fixtureMode: boolean;
   private token: string | null = null;
 
-  constructor(config: ApiClientConfig = {}) {
+  constructor(private readonly config: ApiClientConfig = {}) {
     const envBaseUrl = typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL;
     const envFixtures = typeof import.meta !== 'undefined' && import.meta.env?.VITE_USE_FIXTURES;
 
@@ -93,7 +104,7 @@ export class ApiClient {
   ): Promise<T> {
     const url = `${this.baseUrl}${path.startsWith('/') ? path : '/' + path}`;
     const authRequest = path.startsWith('/auth/');
-    if (authRequest) checkAuthTransport(url);
+    if (authRequest || this.token) checkAuthTransport(url);
     const headers = new Headers(options.headers || {});
 
     if (!headers.has('Content-Type') && options.body) {
@@ -110,7 +121,7 @@ export class ApiClient {
 
     const response = await fetch(url, {
       ...options,
-      ...(authRequest ? { cache: 'no-store', redirect: 'error' } : {}),
+      ...(authRequest || this.token ? { cache: 'no-store', redirect: 'error' } : {}),
       headers,
     });
 
@@ -146,7 +157,40 @@ export class ApiClient {
   private currentFixtureUser: User | null = null;
   private currentFixtureAffiliation: SchoolAffiliation | null = null;
 
+  public get invitationOnly(): boolean {
+    return Boolean(this.config.supabase);
+  }
+
+  private async supabaseAuth<T>(path: string, options: RequestInit = {}, token = this.token): Promise<T> {
+    const config = this.config.supabase;
+    if (!config) throw new Error('Supabase Auth is not configured.');
+    const url = new URL(`/auth/v1/${path}`, config.url);
+    const page = window.location;
+    if (url.protocol !== 'https:' || url.username || url.password ||
+        (page.protocol !== 'https:' && !isLoopback(page.hostname))) {
+      throw new ApiError(0, 'secure_transport_required', 'Sign-in requires a secure connection.');
+    }
+    const headers = new Headers({ apikey: config.publishableKey, 'Content-Type': 'application/json' });
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(url, {
+      ...options, headers, cache: 'no-store', credentials: 'omit', redirect: 'error',
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new ApiError(response.status, error.error_code ?? 'auth_error', error.msg ?? error.message ?? 'Supabase Auth request failed.');
+    }
+    return response.status === 204 ? undefined as T : await response.json() as T;
+  }
+
+  public async setInvitationPassword(token: string, password: string, signal?: AbortSignal): Promise<void> {
+    await this.supabaseAuth('user', {
+      method: 'PUT', body: JSON.stringify({ password }), signal,
+    }, token);
+    await this.supabaseAuth('logout?scope=local', { method: 'POST', signal }, token).catch(() => {});
+  }
+
   public async register(credentials: RegisterRequest, signal?: AbortSignal): Promise<RegisterResponse> {
+    if (this.invitationOnly) throw new ApiError(403, 'invite_required', 'A team invitation is required.');
     if (this.fixtureMode) {
       const email = credentials.email || 'student@rutgers.edu';
       const user: User = {
@@ -178,11 +222,21 @@ export class ApiClient {
         expires_at: new Date(Date.now() + 86400000).toISOString(),
       };
     }
-    const res = await this.request<LoginResponse>('/auth/login', {
+    const options = {
       method: 'POST',
       body: JSON.stringify(_credentials),
       signal,
-    });
+    };
+    if (this.invitationOnly) {
+      const session = await this.supabaseAuth<{ access_token: string; expires_in: number }>('token?grant_type=password', options, null);
+      if (!signal?.aborted) this.setToken(session.access_token);
+      return {
+        access_token: session.access_token,
+        token_type: 'bearer',
+        expires_at: new Date(Date.now() + session.expires_in * 1000).toISOString(),
+      };
+    }
+    const res = await this.request<LoginResponse>('/auth/login', options);
     if (!signal?.aborted && res.access_token) {
       this.setToken(res.access_token);
     }
@@ -190,6 +244,10 @@ export class ApiClient {
   }
 
   public async getMe(signal?: AbortSignal): Promise<User> {
+    if (this.invitationOnly) {
+      const { id, email } = await this.supabaseAuth<SupabaseUser>('user', { signal });
+      return { id, email };
+    }
     if (this.fixtureMode) {
       return this.currentFixtureUser || { id: 'usr_fixture_001', email: 'kiran@rutgers.edu' };
     }
@@ -197,6 +255,7 @@ export class ApiClient {
   }
 
   public getSchoolAffiliation(signal?: AbortSignal): Promise<SchoolAffiliation> {
+    if (this.invitationOnly) return this.supabaseAuth<SupabaseUser>('user', { signal }).then(readSupabaseAffiliation);
     if (this.fixtureMode) {
       return Promise.resolve(this.currentFixtureAffiliation || { school_name: '', state_code: '' });
     }
@@ -204,6 +263,11 @@ export class ApiClient {
   }
 
   public setSchoolAffiliation(affiliation: SchoolAffiliation, signal?: AbortSignal): Promise<SchoolAffiliation> {
+    if (this.invitationOnly) {
+      return this.supabaseAuth<SupabaseUser>('user', {
+        method: 'PUT', body: JSON.stringify({ data: affiliation }), signal,
+      }).then(readSupabaseAffiliation);
+    }
     if (this.fixtureMode) {
       this.currentFixtureAffiliation = affiliation;
       return Promise.resolve(affiliation);
@@ -218,7 +282,11 @@ export class ApiClient {
     }
     const token = this.token;
     try {
-      await this.request<void>('/auth/logout', { method: 'POST' });
+      if (this.invitationOnly) {
+        if (token) await this.supabaseAuth('logout?scope=local', { method: 'POST' }, token);
+      } else {
+        await this.request<void>('/auth/logout', { method: 'POST' });
+      }
     } finally {
       if (this.token === token) this.setToken(null);
     }

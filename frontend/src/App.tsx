@@ -8,6 +8,7 @@ import { MISSION_POINTS, REVIEW_POINTS, syncLearningAwards } from './features/au
 import { DailyDropModal } from './features/aura/DailyDropModal';
 import { SignInPage } from './components/auth/SignInPage';
 import { SignInModal } from './components/auth/SignInModal';
+import { InvitationCallback } from './components/auth/InvitationCallback';
 import { soundFx } from './features/gamification/soundFxService';
 import { QUEST_COMPLETED_EVENT, BADGE_UNLOCKED_EVENT, LEVEL_UP_EVENT } from './features/gamification/questTrackerService';
 import { HomeView, CampaignPage } from './features/home/HomeView';
@@ -31,7 +32,7 @@ const ProfileView = lazy(() => import('./features/profile/ProfileView').then(({ 
 const LeaderboardView = lazy(() => import('./features/profile/LeaderboardView').then(({ LeaderboardView }) => ({ default: LeaderboardView })));
 const DailyPracticeView = lazy(() => import('./features/home/DailyPracticeView').then(({ DailyPracticeView }) => ({ default: DailyPracticeView })));
 
-type Page = CampaignPage | Lab | 'profile' | 'leaderboards' | 'status' | 'auth' | 'daily';
+type Page = CampaignPage | Lab | 'profile' | 'leaderboards' | 'status' | 'auth' | 'daily' | 'auth-callback';
 type Extra = 'progress' | 'reward' | null;
 type NavItem<T extends Page> = { id: T; label: string; path: string };
 
@@ -39,11 +40,16 @@ const pagePaths: Record<Page, string> = {
   home: '/', missions: '/missions', review: '/review', daily: '/daily-practice',
   learning: '/lessons', calculator: '/calculator', simulation: '/market-replay', trading: '/trade-lab',
   portfolio: '/portfolio', tutor: '/coach', profile: '/profile', leaderboards: '/leaderboards',
-  status: '/settings', auth: '/sign-in',
+  status: '/settings', auth: '/sign-in', 'auth-callback': '/auth/callback',
 };
 
 function readPage(): Page {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
+  if (path === '/') {
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    const query = new URLSearchParams(window.location.search);
+    if (hash.get('type') === 'invite' || hash.has('error_code') || query.has('error_code')) return 'auth-callback';
+  }
   return (Object.keys(pagePaths) as Page[]).find((page) => pagePaths[page] === path) ?? 'home';
 }
 
@@ -133,7 +139,14 @@ function AppContent() {
     readPractice(tradeKey, isSavedTradeLab) ?? { equity: [] }
   ));
   const [sessionExpiry, setSessionExpiry] = useState<number>();
-  const [accountApiClient] = useState(() => new ApiClient({ fixtureMode: false }));
+  const [accountApiClient] = useState(() => {
+    const url = import.meta.env.VITE_SUPABASE_URL;
+    const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+    return new ApiClient({
+      fixtureMode: false,
+      supabase: url && publishableKey ? { url, publishableKey } : undefined,
+    });
+  });
   const [fixtureMode, setFixtureMode] = useState(() => {
     const preference = readPractice('demo-data', (value): value is boolean => typeof value === 'boolean');
     if (preference !== undefined) defaultApiClient.setFixtureMode(preference);
@@ -343,7 +356,7 @@ function AppContent() {
   }
 
   const campaignPage = page === 'home' || page === 'missions' || page === 'review';
-  const pageLabel = page === 'auth' ? 'Sign in' : [...storyNav, ...labNav, dailyNav, profileNav, leaderboardNav].find((item) => item.id === page)?.label ?? 'Connection';
+  const pageLabel = page === 'auth-callback' ? 'Accept invitation' : page === 'auth' ? 'Sign in' : [...storyNav, ...labNav, dailyNav, profileNav, leaderboardNav].find((item) => item.id === page)?.label ?? 'Connection';
   const next = mission && missions[missions.findIndex((item) => item.id === mission.id) + 1];
   const modeLabel = fixtureMode ? 'Demo data' : 'Service mode';
   const shownReplay = portfolioExample ? undefined : replay;
@@ -455,6 +468,8 @@ function AppContent() {
                     setAura(updated);
                   }} />
               </Suspense>
+            ) : page === 'auth-callback' ? (
+              <InvitationCallback apiClient={accountApiClient} onSignIn={() => navigate('auth', 'all', true)} />
             ) : page === 'auth' ? (
               <Suspense fallback={<p role="status" className="fw-feedback">Opening sign-in…</p>}>
                 <SignInPage apiClient={accountApiClient} onGuest={() => navigate('home')} onAuthenticated={handleSignIn} />

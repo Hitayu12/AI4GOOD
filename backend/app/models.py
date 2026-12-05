@@ -13,11 +13,13 @@ class User(Base):
         CheckConstraint("length(email) BETWEEN 3 AND 254", name="ck_users_email_length"),
         CheckConstraint("email = lower(trim(email))", name="ck_users_email_normalized"),
         CheckConstraint("length(password_hash) > 0", name="ck_users_password_hash"),
+        Index("ix_users_supabase_user_id", "supabase_user_id", unique=True),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    supabase_user_id: Mapped[str | None] = mapped_column(String(36))
     school_name: Mapped[str | None] = mapped_column(String(70), nullable=True)
     school_region: Mapped[str | None] = mapped_column(String(4), nullable=True)
 

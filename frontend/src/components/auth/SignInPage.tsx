@@ -14,7 +14,7 @@ function describeError(error: unknown, registering: boolean) {
   if (error instanceof ApiError) {
     if (error.code === 'secure_transport_required') return 'Sign-in needs HTTPS outside this local preview.';
     if (error.status === 429) return 'Too many attempts. Wait a minute before trying again.';
-    if (error.status === 401) return 'The email or password didn’t match.';
+    if (error.status === 401 || error.code === 'invalid_credentials') return 'The email or password didn’t match.';
     if (error.status === 422) return 'Check the email format and use a password between 12 and 128 characters.';
     if (error.status === 409 && registering) return 'This account could not be created. If you already have an account, try signing in.';
   }
@@ -113,6 +113,7 @@ export function SignInPage({ apiClient, onGuest, onAuthenticated }: Props) {
         <p className="fw-kicker">FutureWorth account</p>
         <h1 id="sign-in-title">{registering ? 'Create your account' : 'Sign in to FutureWorth'}</h1>
         <p className="fw-meta">Use your FutureWorth password. You can use a school email and choose your affiliation separately.</p>
+        {apiClient.invitationOnly && <p className="fw-meta">New learners need an invitation from the FutureWorth team.</p>}
         <p className="fw-meta">Guest progress stays with Guest in this browser. Sign in to continue your account’s separate practice record.</p>
 
         {error && <p className="fw-feedback fw-peach" role="alert">{error}</p>}
@@ -141,12 +142,12 @@ export function SignInPage({ apiClient, onGuest, onAuthenticated }: Props) {
           </fieldset>
         </form>
         <div className="fw-player-actions">
-          <button type="button" className="fw-quiet" disabled={busy} onClick={() => {
+          {!apiClient.invitationOnly && <button type="button" className="fw-quiet" disabled={busy} onClick={() => {
             setRegistering(!registering);
             setPassword('');
             setReveal(false);
             setError('');
-          }}>{registering ? 'Use an existing account' : 'Create a FutureWorth account'}</button>
+          }}>{registering ? 'Use an existing account' : 'Create a FutureWorth account'}</button>}
           <button type="button" className="fw-quiet" onClick={onGuest}>Continue as guest</button>
         </div>
       </div>

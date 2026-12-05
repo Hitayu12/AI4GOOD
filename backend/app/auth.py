@@ -1,4 +1,4 @@
-"""Opaque bearer authentication. Never log credentials or token values."""
+"""Bearer authentication. Never log credentials or token values."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -9,7 +9,9 @@ import time
 from time import monotonic
 from typing import Annotated, Literal
 import unicodedata
+from uuid import UUID
 
+import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from email_validator import EmailNotValidError, validate_email
@@ -18,6 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from app.database import get_session
@@ -131,18 +134,67 @@ def unauthorized() -> APIError:
 @dataclass(frozen=True)
 class AuthContext:
     user: User
-    token: AuthToken
+    token: AuthToken | None
 
 
 bearer = HTTPBearer(auto_error=False, scheme_name="BearerToken")
 DatabaseSession = Annotated[Session, Depends(get_session)]
+SUPABASE_ACCOUNT = "!supabase"
 
 
-def require_auth(session: DatabaseSession,
+def supabase_user(request: Request, raw: str) -> User:
+    config = request.app.state.settings
+    if len(raw) > 8192 or not raw.isascii() or not all(char.isalnum() or char in "-_." for char in raw):
+        raise unauthorized()
+    try:
+        response = httpx.get(
+            f"{config.supabase_url.rstrip('/')}/auth/v1/user",
+            headers={"apikey": config.supabase_publishable_key, "Authorization": f"Bearer {raw}"},
+            timeout=5,
+        )
+    except httpx.RequestError:
+        raise APIError(503, "auth_unavailable", "Authentication is temporarily unavailable.") from None
+    if response.status_code in {400, 401, 403, 404}:
+        raise unauthorized()
+    if response.status_code != 200:
+        raise APIError(503, "auth_unavailable", "Authentication is temporarily unavailable.")
+    try:
+        identity = response.json()
+        user_id = str(UUID(identity["id"]))
+        email = Credentials.normalize_email(identity["email"])
+        if identity["is_anonymous"] is not False:
+            raise ValueError("A named account is required.")
+    except (KeyError, AttributeError, TypeError, ValueError):
+        raise unauthorized() from None
+
+    with request.app.state.sessions() as identity_session:
+        linked_account = select(User).where(User.supabase_user_id == user_id)
+        user = identity_session.scalar(linked_account)
+        if user is None:
+            identity_session.execute(insert(User).values(
+                id=user_id, email=email, password_hash=SUPABASE_ACCOUNT, supabase_user_id=user_id,
+            ).on_conflict_do_nothing())
+            identity_session.commit()
+            user = identity_session.scalar(linked_account)
+        if user is None:
+            raise APIError(409, "account_link_conflict", "Contact the team to link your existing account.")
+        if user.email != email:
+            user.email = email
+            try:
+                identity_session.commit()
+            except IntegrityError:
+                raise APIError(409, "account_link_conflict", "Contact the team to link your existing account.") from None
+        return user
+
+
+def require_auth(request: Request, session: DatabaseSession,
                  credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> AuthContext:
     if credentials is None:
         raise unauthorized()
     raw = credentials.credentials
+    if request.app.state.settings.supabase_url:
+        user = supabase_user(request, raw)
+        return AuthContext(user=session.merge(user, load=False), token=None)
     # Issued tokens are exactly 43 URL-safe ASCII characters (32 random bytes).
     if len(raw) != 43 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in raw):
         raise unauthorized()
@@ -171,6 +223,8 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"], responses={
              responses={409: {"model": ErrorResponse}})
 def register(body: Credentials, request: Request, response: Response, session: DatabaseSession):
     response.headers["Cache-Control"] = "no-store"
+    if request.app.state.settings.supabase_url:
+        raise APIError(403, "invite_required", "A team invitation is required.")
     user = User(email=body.email,
                 password_hash=request.app.state.password_hasher.hash(body.password.get_secret_value()))
     session.add(user)
@@ -188,6 +242,8 @@ def register(body: Credentials, request: Request, response: Response, session: D
     401: {"model": ErrorResponse}, 429: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
 def login(body: Credentials, request: Request, response: Response, session: DatabaseSession):
     response.headers["Cache-Control"] = "no-store"
+    if request.app.state.settings.supabase_url:
+        raise APIError(403, "supabase_sign_in_required", "Sign in with your FutureWorth account.")
     # Do not trust client-supplied X-Forwarded-For. Configure trusted proxies at serving time.
     request.app.state.login_limiter.check(request.client.host if request.client else "unknown")
     user = session.scalar(select(User).where(User.email == body.email))
@@ -238,6 +294,8 @@ def set_affiliation(body: SchoolAffiliation, response: Response,
 @router.post("/logout", status_code=204, response_class=Response,
              responses={401: {"model": ErrorResponse}})
 def logout(auth: Annotated[AuthContext, Depends(require_auth)], session: DatabaseSession):
+    if auth.token is None:
+        raise APIError(400, "supabase_sign_out_required", "Sign out through FutureWorth Auth.")
     # Conditional update preserves the first revocation timestamp under concurrent logout.
     session.execute(update(AuthToken).where(AuthToken.token_hash == auth.token.token_hash,
                                             AuthToken.revoked_at.is_(None)).values(
