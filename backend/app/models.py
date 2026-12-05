@@ -1,7 +1,7 @@
 """Authentication storage and immutable versioned historical market datasets."""
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -20,6 +20,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String, nullable=False)
     supabase_user_id: Mapped[str | None] = mapped_column(String(36))
+    supabase_profile_imported: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
     school_name: Mapped[str | None] = mapped_column(String(70), nullable=True)
     school_region: Mapped[str | None] = mapped_column(String(4), nullable=True)
 

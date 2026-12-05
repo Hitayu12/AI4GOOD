@@ -49,10 +49,27 @@ in to the frontend and select **Use connected service** in **Settings** to
 try server-scored quizzes and account progress.
 
 FastAPI verifies Supabase bearer tokens with the project's Auth API and
-uses the verified account UUID for its existing SQLite data. Set both
-variables to enable this mode and close the backend's password signup and
-login routes. Existing local-password accounts with the same email require
-an explicit data migration before they can be used in this mode.
+resolves the application account at sign-in. Existing local-password accounts
+with the same email require explicit linking. FastAPI stores school
+affiliation and imports previously saved Supabase metadata on the first
+verified request, keeping existing SQLite profile fields.
+
+In Supabase Auth, disable public and anonymous signup. Allow the exact
+application URL with the path `/auth/callback` for invitation and password
+recovery links. Use dashboard invitations for account creation. The browser
+keeps the session in tab storage so a reload can restore the learner.
+
+Connected Trade Lab and Portfolio require at least one imported dataset.
+Load the included synthetic accounting fixture for local testing:
+
+```sh
+python -m app.datasets --csv data/fixtures/accounting.csv --manifest data/fixtures/accounting.manifest.json
+```
+
+Use **Settings → Use connected service**, then select **Open dataset account**
+in Trade Lab. Each dataset has one account created by this button. You can
+also select existing simulations. Portfolio opens the selected account and
+loads holdings, performance, and trade history from FastAPI.
 
 ## Phase 2: database and migrations
 

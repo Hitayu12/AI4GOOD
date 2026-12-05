@@ -37,7 +37,7 @@ def main():
             return result.stdout.strip()
         run("alembic", "upgrade", "head")
         run("alembic", "upgrade", "head")
-        check("0006_school_affiliation" in run("alembic", "current"), "Wrong migration head.")
+        run("alembic", "current", "--check-heads")
         check("No new upgrade operations" in run("alembic", "check"), "Schema drift.")
         run("app.datasets", "--csv", str(csv_path), "--manifest", str(manifest_path))
         password = secrets.token_urlsafe(24)

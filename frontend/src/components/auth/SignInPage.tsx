@@ -13,6 +13,7 @@ type Props = {
 function describeError(error: unknown, registering: boolean) {
   if (error instanceof ApiError) {
     if (error.code === 'secure_transport_required') return 'Sign-in needs HTTPS outside this local preview.';
+    if (error.code === 'account_link_conflict') return 'This email belongs to an existing FutureWorth account. Contact the team to link it.';
     if (error.status === 429) return 'Too many attempts. Wait a minute before trying again.';
     if (error.status === 401 || error.code === 'invalid_credentials') return 'The email or password didn’t match.';
     if (error.status === 422) return 'Check the email format and use a password between 12 and 128 characters.';
@@ -33,6 +34,7 @@ export function SignInPage({ apiClient, onGuest, onAuthenticated }: Props) {
   const [affiliation, setAffiliation] = useState(emptyAffiliation);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [resetNotice, setResetNotice] = useState('');
   const pending = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
@@ -86,6 +88,7 @@ export function SignInPage({ apiClient, onGuest, onAuthenticated }: Props) {
     } catch (failure) {
       if (pending.current !== request) return;
       apiClient.setToken(null);
+      apiClient.forgetSession();
       setPassword('');
       if (accountCreated) {
         setRegistering(false);
@@ -93,6 +96,32 @@ export function SignInPage({ apiClient, onGuest, onAuthenticated }: Props) {
       } else {
         setError(timedOut ? 'The account service took too long to respond. Try again.' : describeError(failure, registering));
       }
+    } finally {
+      window.clearTimeout(timeout);
+      if (pending.current === request) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  async function resetPassword() {
+    if (pending.current) return;
+    setError('');
+    setResetNotice('');
+    if (!isValidEmail(email)) {
+      setError('Enter your email address to request a reset link.');
+      return;
+    }
+    const request = new AbortController();
+    const timeout = window.setTimeout(() => request.abort(), 15_000);
+    pending.current = request;
+    setBusy(true);
+    try {
+      await apiClient.requestPasswordReset(email.trim(), request.signal);
+      if (pending.current === request) setResetNotice('If that address has an account, you’ll receive a password reset link.');
+    } catch (failure) {
+      if (pending.current === request) setError(describeError(failure, false));
     } finally {
       window.clearTimeout(timeout);
       if (pending.current === request) {
@@ -117,6 +146,7 @@ export function SignInPage({ apiClient, onGuest, onAuthenticated }: Props) {
         <p className="fw-meta">Guest progress stays with Guest in this browser. Sign in to continue your account’s separate practice record.</p>
 
         {error && <p className="fw-feedback fw-peach" role="alert">{error}</p>}
+        {resetNotice && <p role="status">{resetNotice}</p>}
         <form onSubmit={submit} aria-busy={busy} aria-labelledby="sign-in-title">
           <fieldset disabled={busy}>
             <label className="fw-field">Email address
@@ -142,6 +172,7 @@ export function SignInPage({ apiClient, onGuest, onAuthenticated }: Props) {
           </fieldset>
         </form>
         <div className="fw-player-actions">
+          {apiClient.invitationOnly && <button type="button" className="fw-quiet" disabled={busy} onClick={() => void resetPassword()}>Forgot password?</button>}
           {!apiClient.invitationOnly && <button type="button" className="fw-quiet" disabled={busy} onClick={() => {
             setRegistering(!registering);
             setPassword('');

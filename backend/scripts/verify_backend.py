@@ -53,7 +53,7 @@ def verify(csv_path, manifest_path, transport='http', fixture_output=None, symbo
                 check=True, text=True, capture_output=True).stdout.strip()
         run('alembic', 'upgrade', 'head')
         run('alembic', 'upgrade', 'head')
-        check('0006_school_affiliation' in run('alembic', 'current'), 'Wrong migration head.')
+        run("alembic", "current", "--check-heads")
         check('No new upgrade operations' in run('alembic', 'check'), 'Schema drift.')
         run('app.datasets', '--csv', str(csv_path), '--manifest', str(manifest_path))
         # Explicit opt-in reference-data seeding; no real users/reset or fixed passwords.

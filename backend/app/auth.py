@@ -18,7 +18,7 @@ from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -178,12 +178,30 @@ def supabase_user(request: Request, raw: str) -> User:
             user = identity_session.scalar(linked_account)
         if user is None:
             raise APIError(409, "account_link_conflict", "Contact the team to link your existing account.")
-        if user.email != email:
-            user.email = email
-            try:
-                identity_session.commit()
-            except IntegrityError:
-                raise APIError(409, "account_link_conflict", "Contact the team to link your existing account.") from None
+        try:
+            if not user.supabase_profile_imported:
+                metadata = identity.get("user_metadata")
+                metadata = metadata if isinstance(metadata, dict) else {}
+                try:
+                    affiliation = SchoolAffiliation(
+                        school_name=metadata.get("school_name"), state_code=metadata.get("state_code"),
+                    )
+                except ValueError:
+                    affiliation = SchoolAffiliation()
+                # Only the first linked request can import metadata. Existing SQLite values win.
+                identity_session.execute(update(User).where(
+                    User.id == user.id, User.supabase_profile_imported.is_(False),
+                ).values(
+                    supabase_profile_imported=True,
+                    school_name=func.coalesce(User.school_name, affiliation.school_name),
+                    school_region=func.coalesce(User.school_region, affiliation.state_code),
+                ))
+                identity_session.refresh(user)
+            if user.email != email:
+                user.email = email
+            identity_session.commit()
+        except IntegrityError:
+            raise APIError(409, "account_link_conflict", "Contact the team to link your existing account.") from None
         return user
 
 

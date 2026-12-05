@@ -1,5 +1,3 @@
-version: '3.8'
-
 # Rutgers AI4Good 2026 — Production Compose Stack (Phase 10)
 # Orchestrates Frontend, Backend, and Persistent SQLite Storage
 
@@ -14,7 +12,9 @@ services:
       - "${BACKEND_PORT:-8000}:8000"
     environment:
       - DATABASE_URL=sqlite:////data/ai4good.db
-      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost,http://localhost:80,http://127.0.0.1}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1}
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_PUBLISHABLE_KEY=${SUPABASE_PUBLISHABLE_KEY:-}
       - SECRET_KEY=${SECRET_KEY:-change-this-in-production-super-secret-key-ai4good}
       - ENVIRONMENT=production
       - AI_PROVIDER_API_KEY=${AI_PROVIDER_API_KEY:-}
@@ -32,6 +32,11 @@ services:
     build:
       context: ..
       dockerfile: deployment/Dockerfile.frontend
+      args:
+        VITE_SUPABASE_URL: ${SUPABASE_URL:-}
+        VITE_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+        VITE_USE_FIXTURES: ${VITE_USE_FIXTURES:-false}
     container_name: ai4good-frontend
     restart: unless-stopped
     ports:

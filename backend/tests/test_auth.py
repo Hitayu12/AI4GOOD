@@ -77,7 +77,8 @@ def test_supabase_session_protects_connected_api(client, auth_app, monkeypatch):
             return httpx.Response(200, json={"id": linked_id, "email": legacy["email"], "is_anonymous": False})
         if headers["Authorization"] != "Bearer invited-learner-token":
             return httpx.Response(401)
-        return httpx.Response(200, json={"id": learner_id, "email": "learner@example.com", "is_anonymous": False})
+        return httpx.Response(200, json={"id": learner_id, "email": "learner@example.com", "is_anonymous": False,
+                                        "user_metadata": {"school_name": "Rutgers", "state_code": "NJ"}})
 
     monkeypatch.setattr("app.auth.httpx.get", verify)
     credentials = {"email": legacy["email"], "password": PASSWORD}
@@ -88,6 +89,11 @@ def test_supabase_session_protects_connected_api(client, auth_app, monkeypatch):
     assert client.get("/api/v1/auth/me", headers=learner_headers).json() == {
         "id": learner_id, "email": "learner@example.com",
     }
+    affiliation = "/api/v1/auth/me/affiliation"
+    assert client.get(affiliation, headers=learner_headers).json() == {"school_name": "Rutgers", "state_code": "NJ"}
+    cleared = {"school_name": None, "state_code": None}
+    assert client.put(affiliation, headers=learner_headers, json=cleared).status_code == 200
+    assert client.get(affiliation, headers=learner_headers).json() == cleared
     assert client.get("/api/v1/progress", headers=learner_headers).status_code == 200
     with auth_app.state.sessions() as session:
         assert session.get(User, learner_id).email == "learner@example.com"

@@ -1,5 +1,8 @@
 import {
   AdvanceSimulationResponse,
+  Transaction,
+  Order,
+  MarketDataBar,
   ApiError,
   ApiErrorEnvelope,
   CreateOrderResponse,
@@ -54,15 +57,8 @@ export interface ApiClientConfig {
   supabase?: { url: string; publishableKey: string };
 }
 
-type SupabaseUser = User & { user_metadata?: Record<string, unknown> };
-
-function readSupabaseAffiliation({ user_metadata }: SupabaseUser): SchoolAffiliation {
-  const { school_name, state_code } = user_metadata ?? {};
-  return {
-    school_name: typeof school_name === 'string' ? school_name : null,
-    state_code: typeof state_code === 'string' ? state_code : null,
-  };
-}
+type ProviderSession = { access_token: string; refresh_token?: string; expires_in: number };
+type TabSession = { accessToken: string; refreshToken: string; expiresAt: number };
 
 export function generateIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -75,6 +71,60 @@ export class ApiClient {
   private baseUrl: string;
   public fixtureMode: boolean;
   private token: string | null = null;
+  private tabSession?: TabSession;
+
+  private get sessionKey() {
+    return `futureworth-session:${this.config.supabase?.url}`;
+  }
+
+  public rememberSession() {
+    if (!this.invitationOnly) return;
+    try {
+      if (this.tabSession) sessionStorage.setItem(this.sessionKey, JSON.stringify(this.tabSession));
+      else sessionStorage.removeItem(this.sessionKey);
+    } catch { /* Sign-in still works in memory when storage is unavailable. */ }
+  }
+
+  public forgetSession() {
+    this.tabSession = undefined;
+    this.rememberSession();
+  }
+
+  public restoreSession(): number | undefined {
+    if (!this.invitationOnly) return;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(this.sessionKey) ?? 'null') as Partial<TabSession> | null;
+      if (!saved || typeof saved.accessToken !== 'string' || typeof saved.refreshToken !== 'string' ||
+          typeof saved.expiresAt !== 'number' || !Number.isFinite(saved.expiresAt)) return;
+      this.tabSession = { accessToken: saved.accessToken, refreshToken: saved.refreshToken, expiresAt: saved.expiresAt };
+      this.setToken(saved.accessToken);
+      return saved.expiresAt;
+    } catch { return; }
+  }
+
+  private acceptProviderSession(session: ProviderSession): LoginResponse {
+    if (!session.access_token || !Number.isFinite(session.expires_in) || session.expires_in <= 0) {
+      throw new Error("The account service returned an invalid session.");
+    }
+    const expiresAt = Date.now() + session.expires_in * 1000;
+    this.setToken(session.access_token);
+    this.tabSession = session.refresh_token ? {
+      accessToken: session.access_token, refreshToken: session.refresh_token, expiresAt,
+    } : undefined;
+    return { access_token: session.access_token, token_type: 'bearer', expires_at: new Date(expiresAt).toISOString() };
+  }
+
+  public async refreshSession(signal?: AbortSignal): Promise<number | undefined> {
+    const current = this.tabSession;
+    if (!current) return;
+    const session = await this.supabaseAuth<ProviderSession>('token?grant_type=refresh_token', {
+      method: 'POST', body: JSON.stringify({ refresh_token: current.refreshToken }), signal,
+    }, null);
+    if (signal?.aborted || this.tabSession !== current) return;
+    const login = this.acceptProviderSession(session);
+    this.rememberSession();
+    return Date.parse(login.expires_at);
+  }
 
   constructor(private readonly config: ApiClientConfig = {}) {
     const envBaseUrl = typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL;
@@ -182,6 +232,13 @@ export class ApiClient {
     return response.status === 204 ? undefined as T : await response.json() as T;
   }
 
+  public async requestPasswordReset(email: string, signal?: AbortSignal): Promise<void> {
+    const redirect = new URL('/auth/callback', window.location.origin);
+    await this.supabaseAuth(`recover?redirect_to=${encodeURIComponent(redirect.href)}`, {
+      method: 'POST', body: JSON.stringify({ email }), signal,
+    }, null);
+  }
+
   public async setInvitationPassword(token: string, password: string, signal?: AbortSignal): Promise<void> {
     await this.supabaseAuth('user', {
       method: 'PUT', body: JSON.stringify({ password }), signal,
@@ -228,13 +285,9 @@ export class ApiClient {
       signal,
     };
     if (this.invitationOnly) {
-      const session = await this.supabaseAuth<{ access_token: string; expires_in: number }>('token?grant_type=password', options, null);
-      if (!signal?.aborted) this.setToken(session.access_token);
-      return {
-        access_token: session.access_token,
-        token_type: 'bearer',
-        expires_at: new Date(Date.now() + session.expires_in * 1000).toISOString(),
-      };
+      const session = await this.supabaseAuth<ProviderSession>('token?grant_type=password', options, null);
+      if (signal?.aborted) throw signal.reason;
+      return this.acceptProviderSession(session);
     }
     const res = await this.request<LoginResponse>('/auth/login', options);
     if (!signal?.aborted && res.access_token) {
@@ -244,10 +297,6 @@ export class ApiClient {
   }
 
   public async getMe(signal?: AbortSignal): Promise<User> {
-    if (this.invitationOnly) {
-      const { id, email } = await this.supabaseAuth<SupabaseUser>('user', { signal });
-      return { id, email };
-    }
     if (this.fixtureMode) {
       return this.currentFixtureUser || { id: 'usr_fixture_001', email: 'kiran@rutgers.edu' };
     }
@@ -255,7 +304,6 @@ export class ApiClient {
   }
 
   public getSchoolAffiliation(signal?: AbortSignal): Promise<SchoolAffiliation> {
-    if (this.invitationOnly) return this.supabaseAuth<SupabaseUser>('user', { signal }).then(readSupabaseAffiliation);
     if (this.fixtureMode) {
       return Promise.resolve(this.currentFixtureAffiliation || { school_name: '', state_code: '' });
     }
@@ -263,11 +311,6 @@ export class ApiClient {
   }
 
   public setSchoolAffiliation(affiliation: SchoolAffiliation, signal?: AbortSignal): Promise<SchoolAffiliation> {
-    if (this.invitationOnly) {
-      return this.supabaseAuth<SupabaseUser>('user', {
-        method: 'PUT', body: JSON.stringify({ data: affiliation }), signal,
-      }).then(readSupabaseAffiliation);
-    }
     if (this.fixtureMode) {
       this.currentFixtureAffiliation = affiliation;
       return Promise.resolve(affiliation);
@@ -333,8 +376,23 @@ export class ApiClient {
     return this.request<Simulation>(`/simulations/${id}`);
   }
 
-  public async advanceSimulation(id: string, expectedVersion: number): Promise<AdvanceSimulationResponse> {
-    const idempotencyKey = generateIdempotencyKey();
+  public createSimulation(params: { dataset_id: string; start_session: string; end_session: string; initial_cash: string }, idempotencyKey: string) {
+    return this.request<Simulation>('/simulations', { method: 'POST', body: JSON.stringify(params) }, idempotencyKey);
+  }
+
+  public getOrders(id: string) {
+    return this.request<PaginatedList<Order>>(`/simulations/${id}/orders`);
+  }
+
+  public getTransactions(id: string) {
+    return this.request<PaginatedList<Transaction>>(`/simulations/${id}/transactions`);
+  }
+
+  public getMarketData(id: string, symbol: string, signal?: AbortSignal) {
+    return this.request<PaginatedList<MarketDataBar>>(`/simulations/${id}/market-data/${encodeURIComponent(symbol)}`, { signal });
+  }
+
+  public async advanceSimulation(id: string, expectedVersion: number, idempotencyKey = generateIdempotencyKey()): Promise<AdvanceSimulationResponse> {
     if (this.fixtureMode) {
       return {
         simulation: {
@@ -358,9 +416,9 @@ export class ApiClient {
 
   public async createOrder(
     simulationId: string,
-    params: { symbol: string; side: 'buy' | 'sell'; quantity: number; expected_version: number }
+    params: { symbol: string; side: 'buy' | 'sell'; quantity: number; expected_version: number },
+    idempotencyKey = generateIdempotencyKey(),
   ): Promise<CreateOrderResponse> {
-    const idempotencyKey = generateIdempotencyKey();
     if (this.fixtureMode) {
       return {
         order: {

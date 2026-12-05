@@ -46,24 +46,32 @@ Copy the template and configure your secrets:
 ```bash
 cp deployment/.env.example deployment/.env
 ```
-Generate a secure random secret key:
-```bash
-openssl rand -hex 32
-```
-Paste this value into `SECRET_KEY` inside `deployment/.env`.
+Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in
+`deployment/.env` for invitation-only deployment. Compose supplies these to
+FastAPI and embeds the public values during the frontend build. Add the
+deployed app's HTTPS origin and exact `/auth/callback` URL to the Supabase
+Auth configuration. Disable public signup in Supabase.
 
 ### Step 2: Build & Start Containers
 From the repository root:
 ```bash
-docker compose -f deployment/docker-compose.yml up -d --build
+docker compose --env-file deployment/.env -f deployment/docker-compose.yml up -d --build
 ```
 
 ### Step 3: Verify Container Health
 Check that both frontend and backend report healthy status:
 ```bash
-docker compose -f deployment/docker-compose.yml ps
+docker compose --env-file deployment/.env -f deployment/docker-compose.yml ps
 ```
 Both `ai4good-backend` and `ai4good-frontend` should indicate `(healthy)`.
+
+The backend applies Alembic migrations before Uvicorn starts. To try connected
+trading on a test deployment, import the synthetic example dataset:
+
+```bash
+docker compose --env-file deployment/.env -f deployment/docker-compose.yml exec backend \
+  python -m app.datasets --csv data/fixtures/accounting.csv --manifest data/fixtures/accounting.manifest.json
+```
 
 ---
 
@@ -92,8 +100,8 @@ curl -i http://localhost:80/api/v1/health
 ### Test 4: Save & Restart Persistence Test
 Simulate a host restart or deployment update:
 ```bash
-docker compose -f deployment/docker-compose.yml down
-docker compose -f deployment/docker-compose.yml up -d
+docker compose --env-file deployment/.env -f deployment/docker-compose.yml down
+docker compose --env-file deployment/.env -f deployment/docker-compose.yml up -d
 ```
 Log in as User A and query `GET /api/v1/simulations`:
 **Expected**: All user data, simulation state, order history, and portfolio P&L are completely preserved from the persistent SQLite volume.
@@ -108,7 +116,7 @@ If a faulty build or migration issue is detected in production:
 ```bash
 # Revert to previous image tag or commit
 git checkout HEAD~1
-docker compose -f deployment/docker-compose.yml up -d --build
+docker compose --env-file deployment/.env -f deployment/docker-compose.yml up -d --build
 ```
 
 ### 2. Database Backup & Restore
@@ -119,10 +127,10 @@ docker compose -f deployment/docker-compose.yml up -d --build
   ```
 - **Restore**:
   ```bash
-  docker compose -f deployment/docker-compose.yml stop backend
+  docker compose --env-file deployment/.env -f deployment/docker-compose.yml stop backend
   docker run --rm -v ai4good_sqlite_data:/data -v $(pwd)/backups:/backup alpine \
     cp /backup/ai4good_backup_TARGET.db /data/ai4good.db
-  docker compose -f deployment/docker-compose.yml start backend
+  docker compose --env-file deployment/.env -f deployment/docker-compose.yml start backend
   ```
 
 ---

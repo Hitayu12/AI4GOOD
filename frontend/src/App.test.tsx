@@ -5,6 +5,7 @@ import { DAILY_AURA, dailyLesson, localPracticeDay } from './features/home/daily
 
 describe('FutureWorth invitations', () => {
   afterEach(() => {
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.stubEnv('VITE_SUPABASE_URL', '');
     vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', '');
@@ -17,16 +18,16 @@ describe('FutureWorth invitations', () => {
     window.history.replaceState(null, '', '/#access_token=invite-token&refresh_token=refresh-token&type=invite');
     const email = 'learner@example.test';
     const password = 'example passphrase';
-    const account = { id: 'supabase-learner', email };
+    const account = { id: 'linked-application-user', email };
     const fetchAuth = vi.fn()
       .mockResolvedValueOnce(Response.json(account))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(Response.json({ access_token: 'learner-token', expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ access_token: 'learner-token', refresh_token: 'learner-refresh-token', expires_in: 3600 }))
       .mockResolvedValueOnce(Response.json(account))
-      .mockResolvedValueOnce(Response.json(account));
+      .mockResolvedValueOnce(Response.json({ school_name: null, state_code: null }));
     vi.stubGlobal('fetch', fetchAuth);
 
-    render(<App />);
+    const initialApp = render(<App />);
     expect(window.location.pathname).toBe('/auth/callback');
     expect(window.location.hash).toBe('');
     fireEvent.change(screen.getByLabelText('New password'), { target: { value: password } });
@@ -47,7 +48,38 @@ describe('FutureWorth invitations', () => {
     const [loginUrl, login] = fetchAuth.mock.calls[2];
     expect(loginUrl.href).toBe('https://example.supabase.co/auth/v1/token?grant_type=password');
     expect(JSON.parse(login.body)).toEqual({ email, password });
+    expect(fetchAuth.mock.calls[3][0]).toBe('/api/v1/auth/me');
+    expect(fetchAuth.mock.calls[3][1].headers.get('Authorization')).toBe('Bearer learner-token');
+    initialApp.unmount();
+    fetchAuth.mockResolvedValueOnce(Response.json(account))
+      .mockResolvedValueOnce(Response.json({ school_name: null, state_code: null }));
+    render(<App />);
+    await screen.findByText(email, { exact: false });
+    expect(fetchAuth.mock.calls[5][0]).toBe('/api/v1/auth/me');
+
   });
+  it('requests a Supabase reset and accepts its recovery link', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test');
+    window.history.replaceState(null, '', '/sign-in');
+    const fetchAuth = vi.fn().mockResolvedValueOnce(Response.json({}));
+    vi.stubGlobal('fetch', fetchAuth);
+    const signIn = render(<App />);
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'learner@example.test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+    await screen.findByText(/you’ll receive a password reset link/);
+    const [url, options] = fetchAuth.mock.calls[0];
+    expect(url.pathname).toBe('/auth/v1/recover');
+    expect(url.searchParams.get('redirect_to')).toMatch(/\/auth\/callback$/);
+    expect(JSON.parse(options.body)).toEqual({ email: 'learner@example.test' });
+    signIn.unmount();
+
+    window.history.replaceState(null, '', '/auth/callback#type=recovery&access_token=recovery-token');
+    render(<App />);
+    expect(screen.getByRole('heading', { name: 'Reset your FutureWorth password' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('');
+  });
+
 });
 
 describe('FutureWorth learning journey', () => {
@@ -56,6 +88,24 @@ describe('FutureWorth learning journey', () => {
     window.history.replaceState(null, '', '/');
   });
   afterEach(() => vi.restoreAllMocks());
+
+  it('carries Coach order timing into Trade Lab on navigation and history restoration', async () => {
+    window.history.replaceState(null, '', '/coach');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Order timing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'The next session’s opening price' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try it with a tool' }));
+    expect(window.location.pathname + window.location.search).toBe('/trade-lab?exercise=order-timing');
+    expect(await screen.findByText(/Compare the visible close/)).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+
+    window.history.replaceState(null, '', '/coach');
+    fireEvent(window, new PopStateEvent('popstate'));
+    await screen.findByRole('button', { name: 'Order timing' });
+    window.history.replaceState(null, '', '/trade-lab?exercise=order-timing');
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(await screen.findByText(/Compare the visible close/)).toBeInTheDocument();
+  });
 
   it('resumes daily practice, marks its weekday, and grants points only once', async () => {
     const now = new Date(2026, 10, 23, 12).getTime();

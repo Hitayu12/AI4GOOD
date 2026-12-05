@@ -3,9 +3,10 @@ import type { ApiClient } from '../../api/client';
 import { ApiError } from '../../api/types';
 
 export function InvitationCallback({ apiClient, onSignIn }: { apiClient: ApiClient; onSignIn: () => void }) {
+  const [recovery] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery');
   const [inviteToken, setInviteToken] = useState(() => {
     const hash = new URLSearchParams(window.location.hash.slice(1));
-    return hash.get('type') === 'invite' ? hash.get('access_token') : null;
+    return ['invite', 'recovery'].includes(hash.get('type') ?? '') ? hash.get('access_token') : null;
   });
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -50,9 +51,9 @@ export function InvitationCallback({ apiClient, onSignIn }: { apiClient: ApiClie
   const canSetPassword = apiClient.invitationOnly && Boolean(inviteToken);
   return (
     <section className="fw-panel fw-auth-panel" aria-labelledby="invite-title">
-      <h1 id="invite-title">{complete ? 'Your password is set' : 'Accept your FutureWorth invitation'}</h1>
-      {complete && <p role="status">Sign in with your invited email address and your new password.</p>}
-      {!complete && !canSetPassword && <p role="alert">This invitation is missing or expired. Ask the FutureWorth team for a fresh invitation if you still need to set a password.</p>}
+      <h1 id="invite-title">{complete ? 'Your password is set' : recovery ? 'Reset your FutureWorth password' : 'Accept your FutureWorth invitation'}</h1>
+      {complete && <p role="status">Sign in with your email address and your new password.</p>}
+      {!complete && !canSetPassword && <p role="alert">{recovery ? 'This recovery link is missing or expired. Request another link from the sign-in screen.' : 'This invitation is missing or expired. Ask the FutureWorth team for a fresh invitation.'}</p>}
       {error && <p className="fw-feedback fw-peach" role="alert">{error}</p>}
       {canSetPassword && (
         <form onSubmit={submit} aria-busy={busy}>

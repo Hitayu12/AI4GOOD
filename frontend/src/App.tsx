@@ -30,6 +30,7 @@ const PortfolioView = lazy(() => import('./features/portfolio/PortfolioView').th
 const TutorView = lazy(() => import('./features/tutor/TutorView').then(({ TutorView }) => ({ default: TutorView })));
 const ProfileView = lazy(() => import('./features/profile/ProfileView').then(({ ProfileView }) => ({ default: ProfileView })));
 const LeaderboardView = lazy(() => import('./features/profile/LeaderboardView').then(({ LeaderboardView }) => ({ default: LeaderboardView })));
+const ConnectedTradeView = lazy(() => import('./features/trading/ConnectedTradeView').then(({ ConnectedTradeView }) => ({ default: ConnectedTradeView })));
 const DailyPracticeView = lazy(() => import('./features/home/DailyPracticeView').then(({ DailyPracticeView }) => ({ default: DailyPracticeView })));
 
 type Page = CampaignPage | Lab | 'profile' | 'leaderboards' | 'status' | 'auth' | 'daily' | 'auth-callback';
@@ -48,7 +49,7 @@ function readPage(): Page {
   if (path === '/') {
     const hash = new URLSearchParams(window.location.hash.slice(1));
     const query = new URLSearchParams(window.location.search);
-    if (hash.get('type') === 'invite' || hash.has('error_code') || query.has('error_code')) return 'auth-callback';
+    if (['invite', 'recovery'].includes(hash.get('type') ?? '') || hash.has('error_code') || query.has('error_code')) return 'auth-callback';
   }
   return (Object.keys(pagePaths) as Page[]).find((page) => pagePaths[page] === path) ?? 'home';
 }
@@ -117,6 +118,7 @@ function Icon({ path }: { path: string }) {
 
 function AppContent() {
   const [page, setPage] = useState(readPage);
+  const [orderTiming, setOrderTiming] = useState(() => new URLSearchParams(window.location.search).get('exercise') === 'order-timing');
   const [mission, setMission] = useState<Mission>();
   const [labMission, setLabMission] = useState<Mission>();
   const [preset, setPreset] = useState<CalculatorPreset>();
@@ -147,6 +149,7 @@ function AppContent() {
       supabase: url && publishableKey ? { url, publishableKey } : undefined,
     });
   });
+  const restoreRequest = useRef<Promise<{ account: User; expiry: number; token: string; affiliation?: SchoolAffiliation } | undefined>>();
   const [fixtureMode, setFixtureMode] = useState(() => {
     const preference = readPractice('demo-data', (value): value is boolean => typeof value === 'boolean');
     if (preference !== undefined) defaultApiClient.setFixtureMode(preference);
@@ -170,9 +173,50 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    restoreRequest.current ??= (async () => {
+      if (readPage() === 'auth-callback') return;
+      let expiry = accountApiClient.restoreSession();
+      if (expiry === undefined) return;
+      const signal = AbortSignal.timeout(15_000);
+      let token = accountApiClient.getToken();
+      try {
+        if (expiry <= Date.now() + 30_000) {
+          expiry = await accountApiClient.refreshSession(signal);
+          token = accountApiClient.getToken();
+        }
+        if (expiry === undefined || !token) return;
+        const account = await accountApiClient.getMe(signal);
+        const affiliation = await accountApiClient.getSchoolAffiliation(signal).catch(() => undefined);
+        return { account, expiry, affiliation, token };
+      } catch {
+        if (accountApiClient.getToken() === token) {
+          accountApiClient.setToken(null);
+          accountApiClient.forgetSession();
+        }
+      }
+    })();
+    void restoreRequest.current.then((saved) => {
+      if (!active || !saved || accountApiClient.getToken() !== saved.token) return;
+      setIsAuthModalOpen(false);
+      const { account, expiry, affiliation } = saved;
+      defaultApiClient.setToken(accountApiClient.getToken());
+      setUser(account);
+      restoreLocalLearning(account.id);
+      const profile = loadProfile(account.id);
+      setProfile(affiliation ? saveProfile(withAffiliation(profile, affiliation), account.id) : profile);
+      setSessionExpiry(expiry);
+    });
+    return () => { active = false; };
+  }, [accountApiClient]);
+
+  useEffect(() => {
     if (sessionExpiry === undefined) return;
-    const timer = window.setTimeout(() => {
+    const request = new AbortController();
+    let expiryTimer: number | undefined;
+    const expire = () => {
       accountApiClient.setToken(null);
+      accountApiClient.forgetSession();
       defaultApiClient.setToken(null);
       setUser(null);
       setProfile(loadProfile());
@@ -183,8 +227,28 @@ function AppContent() {
       setPortfolioExample(undefined);
       setExtras(null);
       setSessionExpiry(undefined);
-    }, Math.max(0, sessionExpiry - Date.now()));
-    return () => window.clearTimeout(timer);
+    };
+    const timer = window.setTimeout(async () => {
+      if (accountApiClient.invitationOnly) {
+        try {
+          const refreshed = await accountApiClient.refreshSession(
+            AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+          );
+          if (request.signal.aborted) return;
+          if (refreshed && refreshed > Date.now() + 30_000) {
+            defaultApiClient.setToken(accountApiClient.getToken());
+            setSessionExpiry(refreshed);
+            return;
+          }
+        } catch { /* Leave the current access token usable until it expires. */ }
+      }
+      if (!request.signal.aborted) expiryTimer = window.setTimeout(expire, Math.max(0, sessionExpiry - Date.now()));
+    }, Math.max(0, sessionExpiry - Date.now() - (accountApiClient.invitationOnly ? 30_000 : 0)));
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+      window.clearTimeout(expiryTimer);
+    };
   }, [sessionExpiry, accountApiClient]);
 
   const captureReplay = useCallback((snapshot: TradeReplay) => {
@@ -260,6 +324,7 @@ function AppContent() {
   }
   const showPage = useCallback((target: Page, scope: BoardScope = 'all') => {
     setPage(target);
+    setOrderTiming(target === 'trading' && new URLSearchParams(window.location.search).get('exercise') === 'order-timing');
     setBoardScope(scope);
     if (target === 'daily') setPracticeDay(localPracticeDay(Date.now()));
     setMission(undefined);
@@ -280,8 +345,8 @@ function AppContent() {
     window.addEventListener('popstate', restorePage);
     return () => window.removeEventListener('popstate', restorePage);
   }, [showPage]);
-  function navigate(target: Page, scope: BoardScope = 'all', replace = false) {
-    const search = target === 'leaderboards' && scope !== 'all' ? `?view=${scope}` : '';
+  function navigate(target: Page, scope: BoardScope = 'all', replace = false, exercise?: 'order-timing') {
+    const search = target === 'leaderboards' && scope !== 'all' ? `?view=${scope}` : exercise ? '?exercise=order-timing' : '';
     const path = pagePaths[target] + search;
     if (path !== window.location.pathname + window.location.search) {
       if (replace) window.history.replaceState(null, '', path);
@@ -318,6 +383,7 @@ function AppContent() {
   }
   async function signOut() {
     const revocation = accountApiClient.logout();
+    accountApiClient.forgetSession();
     accountApiClient.setToken(null);
     defaultApiClient.setToken(null);
     setUser(null);
@@ -328,6 +394,7 @@ function AppContent() {
     catch { notify({ type: 'warning', title: 'Signed out on this device', message: 'The service could not confirm token revocation.' }); }
   }
   function handleSignIn(account: User, expiresAt: string, affiliation?: SchoolAffiliation, notice?: string) {
+    accountApiClient.rememberSession();
     defaultApiClient.setToken(accountApiClient.getToken());
     setUser(account);
     restoreLocalLearning(account.id);
@@ -360,6 +427,7 @@ function AppContent() {
   const next = mission && missions[missions.findIndex((item) => item.id === mission.id) + 1];
   const modeLabel = fixtureMode ? 'Demo data' : 'Service mode';
   const shownReplay = portfolioExample ? undefined : replay;
+  const connectedTrading = Boolean(user && !fixtureMode && !portfolioExample);
   const brand = <><span className="fw-brand-mark" aria-hidden="true">✦</span><span>FutureWorth</span></>;
   const avatar = profileAvatar(profile);
   const goalMission = missions.find(({ id }) => id === profile.goal);
@@ -513,7 +581,7 @@ function AppContent() {
                       <p>{portfolioExample ? 'This fictional portfolio uses the allocation you chose in the mission.' : labMission?.takeaway ?? (page === 'tutor'
                         ? 'The coach uses worked examples and answers from the lesson library.'
                         : page === 'learning' ? 'Try a short story before diving into the full lesson or quiz.'
-                        : page === 'portfolio' ? replay ? 'Showing your historical Trade Lab account.' : 'Start with $10,000 in virtual cash. Fill a historical order in Trade Lab to see your holdings here.' : 'Uses simulated data. You can return to the mission map any time.')}</p>
+                        : page === 'portfolio' ? connectedTrading ? 'Showing your connected historical simulation.' : replay ? 'Showing your historical Trade Lab account.' : 'Start with $10,000 in virtual cash. Fill a historical order in Trade Lab to see your holdings here.' : 'Uses simulated data. You can return to the mission map any time.')}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {page === 'simulation' && <button type="button" className="fw-quiet" onClick={() => navigate('trading')}>Open Trade Lab</button>}
@@ -527,8 +595,13 @@ function AppContent() {
                   {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
                   {page === 'calculator' && <CalculatorView key={`${practiceOwner}:${labMission?.id ?? 'calculator'}`} preset={preset} storageScope={practiceOwner} />}
                   {page === 'simulation' && <SimulationView key={practiceOwner} storageScope={practiceOwner} />}
-                  {page === 'trading' && <TradingView key={practiceOwner} storageScope={practiceOwner} replay={replay} onReplayChange={captureReplay} onReflect={() => navigate('portfolio')} />}
-                  {page === 'portfolio' && <PortfolioView
+                  {connectedTrading && (page === 'trading' || page === 'portfolio') && <ConnectedTradeView
+                    key={practiceOwner} api={defaultApiClient} accountId={practiceOwner} page={page}
+                    orderTiming={orderTiming} onReflect={() => navigate('portfolio')}
+                  />}
+                  {page === 'trading' && !connectedTrading && orderTiming && <p className="fw-feedback">In historical mode, queue one share and advance the session. Compare the visible close with the opening price on your fill.</p>}
+                  {page === 'trading' && !connectedTrading && <TradingView key={practiceOwner} storageScope={practiceOwner} replay={replay} onReplayChange={captureReplay} onReflect={() => navigate('portfolio')} />}
+                  {page === 'portfolio' && !connectedTrading && <PortfolioView
                     simulation={shownReplay?.simulation}
                     initialCash={shownReplay ? shownReplay.startingCashCents / 100 : portfolioExample ? 1_000 : 10_000}
                     cash={shownReplay ? shownReplay.cashCents / 100 : portfolioExample ? 0 : 10_000}
@@ -540,7 +613,7 @@ function AppContent() {
                       ), (shownReplay.cashCents - shownReplay.startingCashCents) / 100)
                     ).toFixed(2) : undefined}
                   />}
-                  {page === 'tutor' && <TutorView onPractice={navigate} curriculumOnly />}
+                  {page === 'tutor' && <TutorView onPractice={target => navigate(target, 'all', false, target === 'trading' ? 'order-timing' : undefined)} curriculumOnly />}
                 </Suspense>
               </section>
             )}
