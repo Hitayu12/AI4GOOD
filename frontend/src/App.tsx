@@ -485,7 +485,7 @@ function AppContent() {
                 </div>
               </section>
             ) : (
-              <section>
+              <section key={page} className="fw-practice-entry">
                 <header className="fw-page-header">
                   <p className="fw-kicker">{labMission ? `From the story · ${labMission.title}` : 'Practice tools'}</p>
                   <h1>{pageLabel}</h1>

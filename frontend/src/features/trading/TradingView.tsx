@@ -538,33 +538,25 @@ export function TradingView({
   // Reset Simulation to Day 1
   const handleResetSimulation = async () => {
     setRejectionNotice(null);
-    setReplayCash(startingCashCents);
-    setReplayPositions([]);
-    setReplayOrders([]);
-    setReplayTransactions([]);
     try {
-      if (service) {
-        const resetSim = await service.resetSimulation(simulation.id);
-        setSimulation(resetSim);
-      } else {
-        setSimulation((prev) => ({
-          ...prev,
-          current_session: prev.start_session,
-          current_time: `${prev.start_session}T21:00:00Z`,
-          version: 1,
-          status: 'active',
-        }));
-      }
-      setSuccessNotice('🔁 Simulation reset to Day 1. Fresh session ready for trading!');
-    } catch {
-      setSimulation((prev) => ({
-        ...prev,
-        current_session: prev.start_session,
-        current_time: `${prev.start_session}T21:00:00Z`,
-        version: 1,
-        status: 'active',
-      }));
-      setSuccessNotice('🔁 Simulation reset to Day 1. Fresh session ready for trading!');
+      const reset = service
+        ? await service.resetSimulation(simulation.id)
+        : {
+            ...simulation,
+            current_session: simulation.start_session,
+            current_time: `${simulation.start_session}T21:00:00Z`,
+            version: 1,
+            status: 'active' as const,
+          };
+      setSimulation(reset);
+      setReplayCash(startingCashCents);
+      setReplayPositions([]);
+      setReplayOrders([]);
+      setReplayTransactions([]);
+      setSuccessNotice('Simulation reset to the first session.');
+    } catch (error) {
+      setSuccessNotice(null);
+      setRejectionNotice(error instanceof Error ? error.message : 'Could not reset the practice account.');
     }
   };
 
@@ -573,6 +565,11 @@ export function TradingView({
     e.preventDefault();
     setRejectionNotice(null);
     setSuccessNotice(null);
+
+    if (!isQuantityValid) {
+      setValidationError('Enter a whole number between 1 and 1,000,000 shares.');
+      return;
+    }
 
     // If in Live Yahoo Day Trading mode, execute immediately against live price
     if (tradingMode === 'live_yahoo') {

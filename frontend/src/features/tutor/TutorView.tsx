@@ -9,7 +9,7 @@ import { Button } from '../../components/common/Button';
 import { ApiClient, defaultApiClient } from '../../api/client';
 import { TutorMessageItem } from './tutorTypes';
 import { TabOverviewModal } from '../../components/common/TabOverviewModal';
-import { CoachPractice } from './CoachPractice';
+import { CoachPractice, type CoachPracticeTab } from './CoachPractice';
 import {
   MAX_TUTOR_MESSAGE_LENGTH,
   QUICK_PROMPTS,
@@ -21,7 +21,7 @@ import {
 interface TutorViewProps {
   apiClient?: ApiClient;
   initialSimulationId?: string;
-  onPractice?: (tab: 'learning' | 'calculator' | 'portfolio') => void;
+  onPractice?: (tab: CoachPracticeTab) => void;
   curriculumOnly?: boolean;
 }
 

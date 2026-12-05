@@ -182,8 +182,8 @@ export function PortfolioView({
     if (initialCashProp !== undefined) return parseAmount(initialCashProp, 1000);
     if (performance?.initial_cash !== undefined) return parseAmount(performance.initial_cash, 1000);
     if (simulation?.initial_cash !== undefined) {
-      const val = simulation.initial_cash;
-      return val > 100_000 ? val / 100 : val;
+      const cash = simulation.initial_cash;
+      return typeof cash === 'number' ? cash / 100 : parseAmount(cash, 1000);
     }
     return 1000;
   }, [initialCashProp, performance?.initial_cash, simulation?.initial_cash]);

@@ -7,9 +7,13 @@ const cases = [
     response: 'Keep the deposits and timeline fixed. The difference then comes from the rate and compounding.', next: 'calculator' },
   { id: 'risk', label: 'Diversification', question: 'One company just dropped. What tells me how much that affects the whole portfolio?', options: ['The company’s share of the portfolio', 'The number of trades I made this week'], correct: 0,
     response: 'Weight is the key. A holding that represents 20% of the portfolio and falls 10% contributes a 2% portfolio drop if everything else is flat.', next: 'portfolio' },
+  { id: 'orders', label: 'Order timing', question: 'You queue a historical buy after the market closes. Which price determines whether you can afford the fill?', options: ['The next session’s opening price', 'The last closing price'], correct: 0,
+    response: 'The closing price is an estimate. Your order fills at the next open if you have enough virtual cash at that price.', next: 'trading' },
 ] as const;
 
-export function CoachPractice({ onPractice }: { onPractice: (tab: 'learning' | 'calculator' | 'portfolio') => void }) {
+export type CoachPracticeTab = (typeof cases)[number]['next'];
+
+export function CoachPractice({ onPractice }: { onPractice: (tab: CoachPracticeTab) => void }) {
   const [active, setActive] = useState<(typeof cases)[number]>(cases[0]);
   const [response, setResponse] = useState<number>();
 
