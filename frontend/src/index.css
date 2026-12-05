@@ -208,12 +208,42 @@ button { -webkit-tap-highlight-color: transparent; }
   transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.fw-page-loading {
+  display: grid;
+  gap: 16px;
+  min-height: 15rem;
+  padding: clamp(16px, 2.6vw, 26px);
+}
+
+.fw-page-loading-lines {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.fw-page-loading-lines span {
+  display: block;
+  height: 14px;
+  border-radius: 6px;
+  background: currentColor;
+  opacity: .08;
+}
+
+.fw-page-loading-lines span:nth-child(2) { width: 78%; }
+.fw-page-loading-lines span:nth-child(3) { width: 52%; }
+
+.fw-order-progress {
+  display: grid;
+  gap: 8px;
+  margin-block: 14px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .fw-practice-entry {
-    animation: fw-practice-enter 160ms ease-out;
+  .fw-page-entry {
+    animation: fw-page-enter 160ms ease-out;
   }
 
-  @keyframes fw-practice-enter {
+  @keyframes fw-page-enter {
     from { opacity: 0; transform: translateY(4px); }
     to { opacity: 1; transform: translateY(0); }
   }

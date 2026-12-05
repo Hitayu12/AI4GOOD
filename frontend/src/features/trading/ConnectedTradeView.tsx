@@ -1,3 +1,5 @@
+import { PageLoading } from '../../components/common/PageLoading';
+import { LatestTrade, TradeProgress } from './TradeProgress';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ApiClient } from '../../api/client';
 import type { DatasetMetadata, MarketDataBar, Order, Performance, Portfolio, Simulation, Transaction } from '../../api/types';
@@ -149,8 +151,11 @@ export function ConnectedTradeView({ api, accountId, page, orderTiming, onReflec
     });
   }
 
-  const pending = snapshot?.orders.some(order => order.status === 'pending');
+  const pending = snapshot?.orders.find(order => order.status === 'pending');
   const current = snapshot?.simulation.id === simulationId ? snapshot : undefined;
+  const latestOrder = pending ?? current?.orders[current.orders.length - 1];
+  const portfolioFill = current?.transactions[current.transactions.length - 1];
+  const tradeFill = latestOrder?.status === 'filled' ? current?.transactions.find(fill => fill.order_id === latestOrder.id) : undefined;
   return (
     <section aria-label="Connected historical practice" aria-busy={busy}>
       {page === 'trading' && orderTiming && <p className="fw-feedback">Queue one share, then advance the session. Compare the visible closing price with the opening price on your fill.</p>}
@@ -161,7 +166,7 @@ export function ConnectedTradeView({ api, accountId, page, orderTiming, onReflec
         }}>Reload simulation</button>
       </div>}
       {notice && <p className="fw-feedback" role="status">{notice}</p>}
-      {!loadError && (!simulations || (simulationId && !current)) && <p role="status">Loading connected practice…</p>}
+      {!loadError && (!simulations || (simulationId && !current)) && <PageLoading label="Loading connected practice…" />}
       {simulations && <div className="fw-panel fw-player-actions">
         {simulations.length > 0 && <label className="fw-field">Historical simulation
           <select value={simulationId} disabled={busy} onChange={event => {
@@ -181,10 +186,13 @@ export function ConnectedTradeView({ api, accountId, page, orderTiming, onReflec
         {page === 'trading' && !datasets.length && <p>Import a historical dataset into FastAPI to start a practice account.</p>}
         {page === 'portfolio' && !simulations.length && <p>Open Trade Lab to start a connected simulation.</p>}
       </div>}
+      {page === 'portfolio' && portfolioFill && <LatestTrade fill={portfolioFill} />}
       {current && page === 'portfolio' && <PortfolioView simulation={current.simulation} portfolio={current.portfolio} performance={current.performance} />}
       {current && page === 'trading' && <section className="fw-panel" aria-label="Order entry">
         <h2>Historical practice account</h2>
         <p>Session {current.simulation.current_session} · Virtual cash {formatUSD(Number(current.portfolio.cash))}</p>
+        <TradeProgress order={latestOrder} />
+        {tradeFill && <LatestTrade fill={tradeFill} onPortfolio={onReflect} />}
         <form onSubmit={queue} className="fw-player-actions">
           <fieldset disabled={busy || current.simulation.status !== 'active'}>
             <label className="fw-field">Symbol
@@ -202,12 +210,12 @@ export function ConnectedTradeView({ api, accountId, page, orderTiming, onReflec
             <label className="fw-field">Whole shares
               <input type="number" required min={1} max={1000000} step={1} value={quantity} onChange={event => setQuantity(event.target.value)} />
             </label>
-            <button type="submit" className="fw-button" disabled={pending}>Queue order</button>
+            <button type="submit" className="fw-button" disabled={Boolean(pending)}>Queue order</button>
           </fieldset>
         </form>
         <div className="fw-player-actions">
           <button type="button" className="fw-button" disabled={busy || current.simulation.status !== 'active'} onClick={advance}>Advance session</button>
-          <button type="button" className="fw-quiet" disabled={busy} onClick={onReflect}>View Portfolio</button>
+          {!tradeFill && <button type="button" className="fw-quiet" disabled={busy} onClick={onReflect}>View Portfolio</button>}
         </div>
         {current.orders.length > 0 && <section aria-label="Orders"><h3>Orders</h3><ul>
           {[...current.orders].reverse().map(order => <li key={order.id}>

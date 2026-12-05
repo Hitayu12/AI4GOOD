@@ -42,7 +42,7 @@ it('queues and fills a connected order and uses the same simulation in Portfolio
     }
     if (path === base + '/orders') return Response.json({ items: orderStatus ? [order()] : [] });
     if (path === base + '/transactions') return Response.json({ items: cursor === 3 ? [{
-      id: 'transaction-1', session_date: '2024-01-03', side: 'buy', symbol: 'AAPL', quantity: 1, price: '105.00',
+      id: 'transaction-1', order_id: 'order-1', gross_amount: '105.00', session_date: '2024-01-03', side: 'buy', symbol: 'AAPL', quantity: 1, price: '105.00',
     }] : [] });
     if (path === base + '/portfolio') return Response.json({
       as_of_session: simulation().current_session, cash: cursor === 3 ? '9895.00' : '10000.00',
@@ -66,11 +66,17 @@ it('queues and fills a connected order and uses the same simulation in Portfolio
   await screen.findByText(/Compare the visible closing price/);
   fireEvent.click(await screen.findByRole('button', { name: 'Queue order' }));
   await screen.findByText('BUY 1 AAPL · pending');
+  expect(screen.getByText('Advance session', { selector: 'li' })).toHaveAttribute('aria-current', 'step');
   fireEvent.click(screen.getByRole('button', { name: 'Advance session' }));
   await screen.findByText('BUY 1 AAPL · filled at $105.00');
+  expect(screen.getByText('Filled', { selector: 'li' })).toHaveAttribute('aria-current', 'step');
+  expect(screen.getByText(/Virtual cash decreased by \$105.00/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'View in Portfolio' }));
+  expect(props.onReflect).toHaveBeenCalledOnce();
   current.unmount();
 
   render(<ConnectedTradeView {...props} page="portfolio" />);
   await screen.findByText('2024-01-03 · BUY 1 AAPL at $105.00');
+  expect(screen.getByRole('heading', { name: 'Latest trade' })).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Historical simulation' })).toHaveValue('connected-1');
 });

@@ -92,12 +92,17 @@ describe('FutureWorth learning journey', () => {
   it('carries Coach order timing into Trade Lab on navigation and history restoration', async () => {
     window.history.replaceState(null, '', '/coach');
     render(<App />);
+    const header = document.querySelector('header.fw-top');
+    expect(header).not.toBeNull();
+    const initialPage = screen.getByRole('main').firstElementChild;
     fireEvent.click(await screen.findByRole('button', { name: 'Order timing' }));
     fireEvent.click(screen.getByRole('button', { name: 'The next session’s opening price' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try it with a tool' }));
     expect(window.location.pathname + window.location.search).toBe('/trade-lab?exercise=order-timing');
     expect(await screen.findByText(/Compare the visible close/)).toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByRole('main'));
+    expect(document.querySelector('header.fw-top')).toBe(header);
+    expect(screen.getByRole('main').firstElementChild).not.toBe(initialPage);
 
     window.history.replaceState(null, '', '/coach');
     fireEvent(window, new PopStateEvent('popstate'));

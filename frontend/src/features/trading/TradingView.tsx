@@ -1,3 +1,4 @@
+import { LatestTrade, TradeProgress } from './TradeProgress';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
@@ -283,7 +284,8 @@ export function TradingView({
 
   // Single active pending order (if any)
   const pendingOrder: Order | null = orders.find((o) => o.status === 'pending') || null;
-  const recentFill = replayTransactions[0];
+  const latestOrder = pendingOrder ?? replayOrders[0];
+  const recentFill = latestOrder?.status === 'filled' ? replayTransactions.find(fill => fill.order_id === latestOrder.id) : undefined;
   const orderEntry = useRef<HTMLFormElement>(null);
 
   // Latest visible close price for selected symbol (historical 2024 session)
@@ -765,18 +767,11 @@ export function TradingView({
       {isReplay && onReflect && <section className="fw-panel fw-trade-guide" aria-labelledby="trade-guide-heading">
         <div>
           <p className="fw-kicker">One trade walkthrough</p>
-          <h2 id="trade-guide-heading">{pendingOrder ? 'Your order is queued' : recentFill ? 'Review the fill' : 'Try a one-share order'}</h2>
-          <p>{pendingOrder ? 'Advance one session to find out if and where it fills.'
-            : recentFill ? `Your last fill was ${recentFill.quantity} ${recentFill.symbol} at ${formatUSD(Number(recentFill.price))}. See how cash and holdings changed.`
-            : 'Pick a stock and queue a practice order. The next opening price stays hidden until you advance.'}</p>
+          <h2 id="trade-guide-heading">{pendingOrder ? 'Your order is queued' : 'Practice order'}</h2>
         </div>
-        <ol className="fw-trade-steps">
-          <li data-done={Boolean(pendingOrder || recentFill)}>Queue an order</li>
-          <li data-done={Boolean(recentFill)}>Advance the session</li>
-          <li>Inspect your portfolio</li>
-        </ol>
+        <TradeProgress order={latestOrder} />
         {pendingOrder ? <button type="button" className="fw-button" onClick={handleAdvanceAndExecute}>Advance and check the fill</button>
-          : recentFill ? <button type="button" className="fw-button" onClick={onReflect}>Reflect in Portfolio</button>
+          : recentFill ? <LatestTrade fill={recentFill} onPortfolio={onReflect} />
           : <button type="button" className="fw-button" onClick={() => {
             orderEntry.current?.focus({ preventScroll: true });
             orderEntry.current?.scrollIntoView?.({ block: 'center' });

@@ -91,6 +91,7 @@
 .fw-trade-steps { display: flex; flex-wrap: wrap; gap: 7px; }
 .fw-trade-steps li { padding: 6px 9px; border-radius: 8px; background: #f0ebfa; color: #52476f; font-size: .89rem; font-weight: 750; }
 .fw-trade-steps li[data-done=true] { background: #e3f3d9; color: #285137; }
+.fw-trade-steps li[aria-current=step] { box-shadow: inset 0 0 0 2px currentColor; }
 .fw-trade-steps li[data-done=true]::before { content: '✓ '; }
 .fw-coach-card { padding: 16px; background: #fff; }
 .fw-coach-card h2 { font-size: 1.25rem; font-weight: 900; letter-spacing: -.03em; }

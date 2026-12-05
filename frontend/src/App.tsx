@@ -1,3 +1,5 @@
+import { PageLoading } from './components/common/PageLoading';
+import { LatestTrade } from './features/trading/TradeProgress';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClient, defaultApiClient } from './api/client';
 import { EquityPoint, Position, type SchoolAffiliation, User } from './api/types';
@@ -475,148 +477,151 @@ function AppContent() {
             </div>
           </header>
           <main id="main-content" className="fw-main" ref={main} tabIndex={-1}>
-            {mission ? (
-              <MissionPlayer
-                key={mission.id}
-                mission={mission}
-                checkpoint={checkpoint?.missionId === mission.id ? checkpoint : undefined}
-                onCheckpoint={updateCheckpoint}
-                onComplete={(choice) => {
-                  if (!progress[mission.id]) {
-                    setProgress((current) => completeMission(current, mission.id, Date.now(), choice));
-                    notify({ type: 'success', title: `+${MISSION_POINTS} Aura`, message: 'Mission completed.' });
-                  }
-                  updateCheckpoint();
-                }}
-                onExit={() => navigate(campaignPage ? page : 'missions')}
-                onNext={next ? () => play(next) : undefined}
-                onOpenLab={openMissionLab}
-              />
-            ) : campaignPage ? (
-              <HomeView
-                key={`${practiceOwner}:${page}`}
-                storageScope={practiceOwner}
-                page={page}
-                progress={progress}
-                checkpoint={checkpoint}
-                profile={profile}
-                aura={aura}
-                now={now}
-                onPlay={play}
-                onPage={navigate}
-                onReview={(id, correct) => {
-                  const checkedAt = Date.now();
-                  setNow(checkedAt);
-                  if (correct && !progress[id]?.recalled) notify({ type: 'success', title: `+${REVIEW_POINTS} Aura`, message: 'First correct spaced review.' });
-                  setProgress((current) => recordReview(current, id, correct, checkedAt));
-                }}
-                onOpenTrade={() => navigate('trading')}
-                onOpenAuraHub={() => setExtras('progress')}
-                onOpenDailyDrop={() => setExtras('reward')}
-                onOpenLeaderboard={() => navigate('leaderboards', 'my-school')}
-                onOpenProfile={() => navigate('profile')}
-                onOpenDailyPractice={() => navigate('daily')}
-                onWeeklyCorrect={(awardKey) => {
-                  const current = loadAuraState(practiceOwner);
-                  const updated = syncLearningAwards(current, { [awardKey]: WEEKLY_POINTS }, practiceOwner);
-                  if (updated !== current) {
-                    setAura(updated);
-                    notify({ type: 'success', title: `+${WEEKLY_POINTS} Aura`, message: 'Weekly case completed.' });
-                  }
-                }}
-                onVoteAura={(points) => setAura(addAuraPoints(loadAuraState(practiceOwner), points, practiceOwner))}
-              />
-            ) : page === 'daily' ? (
-              <Suspense fallback={<p role="status" className="fw-feedback">Opening daily practice…</p>}>
-                <DailyPracticeView key={`${practiceOwner}:${practiceDay}`} storageScope={practiceOwner} day={practiceDay} awards={aura.learningAwards}
-                  onExit={() => navigate('home')} onReview={() => navigate('review')}
-                  onComplete={(day) => {
+            <div key={mission ? `mission:${mission.id}` : page} className="fw-page-entry">
+              {mission ? (
+                <MissionPlayer
+                  key={mission.id}
+                  mission={mission}
+                  checkpoint={checkpoint?.missionId === mission.id ? checkpoint : undefined}
+                  onCheckpoint={updateCheckpoint}
+                  onComplete={(choice) => {
+                    if (!progress[mission.id]) {
+                      setProgress((current) => completeMission(current, mission.id, Date.now(), choice));
+                      notify({ type: 'success', title: `+${MISSION_POINTS} Aura`, message: 'Mission completed.' });
+                    }
+                    updateCheckpoint();
+                  }}
+                  onExit={() => navigate(campaignPage ? page : 'missions')}
+                  onNext={next ? () => play(next) : undefined}
+                  onOpenLab={openMissionLab}
+                />
+              ) : campaignPage ? (
+                <HomeView
+                  key={`${practiceOwner}:${page}`}
+                  storageScope={practiceOwner}
+                  page={page}
+                  progress={progress}
+                  checkpoint={checkpoint}
+                  profile={profile}
+                  aura={aura}
+                  now={now}
+                  onPlay={play}
+                  onPage={navigate}
+                  onReview={(id, correct) => {
+                    const checkedAt = Date.now();
+                    setNow(checkedAt);
+                    if (correct && !progress[id]?.recalled) notify({ type: 'success', title: `+${REVIEW_POINTS} Aura`, message: 'First correct spaced review.' });
+                    setProgress((current) => recordReview(current, id, correct, checkedAt));
+                  }}
+                  onOpenTrade={() => navigate('trading')}
+                  onOpenAuraHub={() => setExtras('progress')}
+                  onOpenDailyDrop={() => setExtras('reward')}
+                  onOpenLeaderboard={() => navigate('leaderboards', 'my-school')}
+                  onOpenProfile={() => navigate('profile')}
+                  onOpenDailyPractice={() => navigate('daily')}
+                  onWeeklyCorrect={(awardKey) => {
                     const current = loadAuraState(practiceOwner);
-                    const updated = syncLearningAwards(current, { [dailyAwardKey(day)]: DAILY_AURA }, practiceOwner);
-                    setAura(updated);
-                  }} />
-              </Suspense>
-            ) : page === 'auth-callback' ? (
-              <InvitationCallback apiClient={accountApiClient} onSignIn={() => navigate('auth', 'all', true)} />
-            ) : page === 'auth' ? (
-              <Suspense fallback={<p role="status" className="fw-feedback">Opening sign-in…</p>}>
-                <SignInPage apiClient={accountApiClient} onGuest={() => navigate('home')} onAuthenticated={handleSignIn} />
-              </Suspense>
-            ) : page === 'profile' || page === 'leaderboards' ? (
-              <Suspense fallback={<p role="status" className="fw-feedback">Opening {pageLabel.toLowerCase()}…</p>}>
-                {page === 'profile'
-                  ? <ProfileView
-                    key={user?.id ?? 'guest'} profile={profile} aura={aura} progress={progress} email={user?.email}
-                    onSave={updateProfile}
-                    onAccount={() => user ? void signOut() : navigate('auth')}
-                    onLeaderboard={() => navigate('leaderboards')}
-                    onActivity={() => setExtras('progress')}
-                  />
-                  : <LeaderboardView key={boardScope} initialScope={boardScope} profile={profile} points={aura.points} onProfile={() => navigate('profile')} onMissions={() => navigate('missions')} />}
-              </Suspense>
-            ) : page === 'status' ? (
-              <section className="fw-narrow">
-                <header className="fw-page-header"><h1>Connection & settings</h1><p>Story progress stays in this browser. Practice trades use simulated money.</p></header>
-                <div className="fw-panel fw-player-card">
-                  <h2>{modeLabel}</h2>
-                  <p className="fw-body" role="status">{fixtureMode ? 'The app is using built-in educational examples.' : health === 'ok' ? 'The account service is reachable.' : health === 'checking' ? 'Checking connection…' : 'The service is unavailable. You can switch back to demo data.'}</p>
-                  <div className="fw-player-actions">
-                    <button type="button" className="fw-quiet" onClick={() => void toggleService()}>Use {fixtureMode ? 'connected service' : 'demo data'}</button>
-                    {!fixtureMode && <button type="button" className="fw-quiet" onClick={() => void checkHealth()}>Check connection</button>}
-                    <button type="button" className="fw-quiet" onClick={() => { soundFx.setMuted(!muted); setMuted(!muted); }}>{muted ? 'Enable sounds' : 'Mute sounds'}</button>
-                  </div>
-                </div>
-              </section>
-            ) : (
-              <section key={page} className="fw-practice-entry">
-                <header className="fw-page-header">
-                  <p className="fw-kicker">{labMission ? `From the story · ${labMission.title}` : 'Practice tools'}</p>
-                  <h1>{pageLabel}</h1>
-                  <p>{labTips[page]}</p>
-                </header>
-                {(labMission || page === 'learning' || page === 'simulation' || page === 'trading' || page === 'portfolio' || page === 'tutor') && (
-                  <div className="fw-context">
-                    <div>
-                      <strong>{labMission ? labMission.skill : page === 'portfolio' && !replay ? 'Your practice portfolio' : 'Try it in practice'}</strong>
-                      <p>{portfolioExample ? 'This fictional portfolio uses the allocation you chose in the mission.' : labMission?.takeaway ?? (page === 'tutor'
-                        ? 'The coach uses worked examples and answers from the lesson library.'
-                        : page === 'learning' ? 'Try a short story before diving into the full lesson or quiz.'
-                        : page === 'portfolio' ? connectedTrading ? 'Showing your connected historical simulation.' : replay ? 'Showing your historical Trade Lab account.' : 'Start with $10,000 in virtual cash. Fill a historical order in Trade Lab to see your holdings here.' : 'Uses simulated data. You can return to the mission map any time.')}</p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {page === 'simulation' && <button type="button" className="fw-quiet" onClick={() => navigate('trading')}>Open Trade Lab</button>}
-                      {page === 'learning' && !labMission && <button type="button" className="fw-quiet" onClick={() => play(goalMission ?? missions[0])}>Play {goalMission?.title ?? 'a savings story'}</button>}
-                      {page === 'portfolio' && <button type="button" className="fw-quiet" onClick={() => navigate('trading')}>Back to Trade Lab</button>}
-                      {labMission && <button type="button" className="fw-quiet" onClick={() => navigate('missions')}>Mission map</button>}
-                    </div>
-                  </div>
-                )}
-                <Suspense fallback={<p role="status" className="fw-feedback">Opening {pageLabel.toLowerCase()}…</p>}>
-                  {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
-                  {page === 'calculator' && <CalculatorView key={`${practiceOwner}:${labMission?.id ?? 'calculator'}`} preset={preset} storageScope={practiceOwner} />}
-                  {page === 'simulation' && <SimulationView key={practiceOwner} storageScope={practiceOwner} />}
-                  {connectedTrading && (page === 'trading' || page === 'portfolio') && <ConnectedTradeView
-                    key={practiceOwner} api={defaultApiClient} accountId={practiceOwner} page={page}
-                    orderTiming={orderTiming} onReflect={() => navigate('portfolio')}
-                  />}
-                  {page === 'trading' && !connectedTrading && orderTiming && <p className="fw-feedback">In historical mode, queue one share and advance the session. Compare the visible close with the opening price on your fill.</p>}
-                  {page === 'trading' && !connectedTrading && <TradingView key={practiceOwner} storageScope={practiceOwner} replay={replay} onReplayChange={captureReplay} onReflect={() => navigate('portfolio')} />}
-                  {page === 'portfolio' && !connectedTrading && <PortfolioView
-                    simulation={shownReplay?.simulation}
-                    initialCash={shownReplay ? shownReplay.startingCashCents / 100 : portfolioExample ? 1_000 : 10_000}
-                    cash={shownReplay ? shownReplay.cashCents / 100 : portfolioExample ? 0 : 10_000}
-                    positions={portfolioExample ?? shownReplay?.positions}
-                    equityCurve={shownReplay ? equityHistory : undefined}
-                    realizedPnl={shownReplay ? (
-                      shownReplay.positions.reduce((balance, position) => (
-                        balance + position.quantity * Number(position.cost_basis)
-                      ), (shownReplay.cashCents - shownReplay.startingCashCents) / 100)
-                    ).toFixed(2) : undefined}
-                  />}
-                  {page === 'tutor' && <TutorView onPractice={target => navigate(target, 'all', false, target === 'trading' ? 'order-timing' : undefined)} curriculumOnly />}
+                    const updated = syncLearningAwards(current, { [awardKey]: WEEKLY_POINTS }, practiceOwner);
+                    if (updated !== current) {
+                      setAura(updated);
+                      notify({ type: 'success', title: `+${WEEKLY_POINTS} Aura`, message: 'Weekly case completed.' });
+                    }
+                  }}
+                  onVoteAura={(points) => setAura(addAuraPoints(loadAuraState(practiceOwner), points, practiceOwner))}
+                />
+              ) : page === 'daily' ? (
+                <Suspense fallback={<PageLoading label="Opening daily practice…" />}>
+                  <DailyPracticeView key={`${practiceOwner}:${practiceDay}`} storageScope={practiceOwner} day={practiceDay} awards={aura.learningAwards}
+                    onExit={() => navigate('home')} onReview={() => navigate('review')}
+                    onComplete={(day) => {
+                      const current = loadAuraState(practiceOwner);
+                      const updated = syncLearningAwards(current, { [dailyAwardKey(day)]: DAILY_AURA }, practiceOwner);
+                      setAura(updated);
+                    }} />
                 </Suspense>
-              </section>
-            )}
+              ) : page === 'auth-callback' ? (
+                <InvitationCallback apiClient={accountApiClient} onSignIn={() => navigate('auth', 'all', true)} />
+              ) : page === 'auth' ? (
+                <Suspense fallback={<PageLoading label="Opening sign-in…" />}>
+                  <SignInPage apiClient={accountApiClient} onGuest={() => navigate('home')} onAuthenticated={handleSignIn} />
+                </Suspense>
+              ) : page === 'profile' || page === 'leaderboards' ? (
+                <Suspense fallback={<PageLoading label={`Opening ${pageLabel.toLowerCase()}…`} />}>
+                  {page === 'profile'
+                    ? <ProfileView
+                      key={user?.id ?? 'guest'} profile={profile} aura={aura} progress={progress} email={user?.email}
+                      onSave={updateProfile}
+                      onAccount={() => user ? void signOut() : navigate('auth')}
+                      onLeaderboard={() => navigate('leaderboards')}
+                      onActivity={() => setExtras('progress')}
+                    />
+                    : <LeaderboardView key={boardScope} initialScope={boardScope} profile={profile} points={aura.points} onProfile={() => navigate('profile')} onMissions={() => navigate('missions')} />}
+                </Suspense>
+              ) : page === 'status' ? (
+                <section className="fw-narrow">
+                  <header className="fw-page-header"><h1>Connection & settings</h1><p>Story progress stays in this browser. Practice trades use simulated money.</p></header>
+                  <div className="fw-panel fw-player-card">
+                    <h2>{modeLabel}</h2>
+                    <p className="fw-body" role="status">{fixtureMode ? 'The app is using built-in educational examples.' : health === 'ok' ? 'The account service is reachable.' : health === 'checking' ? 'Checking connection…' : 'The service is unavailable. You can switch back to demo data.'}</p>
+                    <div className="fw-player-actions">
+                      <button type="button" className="fw-quiet" onClick={() => void toggleService()}>Use {fixtureMode ? 'connected service' : 'demo data'}</button>
+                      {!fixtureMode && <button type="button" className="fw-quiet" onClick={() => void checkHealth()}>Check connection</button>}
+                      <button type="button" className="fw-quiet" onClick={() => { soundFx.setMuted(!muted); setMuted(!muted); }}>{muted ? 'Enable sounds' : 'Mute sounds'}</button>
+                    </div>
+                  </div>
+                </section>
+              ) : (
+                <section>
+                  <header className="fw-page-header">
+                    <p className="fw-kicker">{labMission ? `From the story · ${labMission.title}` : 'Practice tools'}</p>
+                    <h1>{pageLabel}</h1>
+                    <p>{labTips[page]}</p>
+                  </header>
+                  {(labMission || page === 'learning' || page === 'simulation' || page === 'trading' || page === 'portfolio' || page === 'tutor') && (
+                    <div className="fw-context">
+                      <div>
+                        <strong>{labMission ? labMission.skill : page === 'portfolio' && !replay ? 'Your practice portfolio' : 'Try it in practice'}</strong>
+                        <p>{portfolioExample ? 'This fictional portfolio uses the allocation you chose in the mission.' : labMission?.takeaway ?? (page === 'tutor'
+                          ? 'The coach uses worked examples and answers from the lesson library.'
+                          : page === 'learning' ? 'Try a short story before diving into the full lesson or quiz.'
+                          : page === 'portfolio' ? connectedTrading ? 'Showing your connected historical simulation.' : replay ? 'Showing your historical Trade Lab account.' : 'Start with $10,000 in virtual cash. Fill a historical order in Trade Lab to see your holdings here.' : 'Uses simulated data. You can return to the mission map any time.')}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {page === 'simulation' && <button type="button" className="fw-quiet" onClick={() => navigate('trading')}>Open Trade Lab</button>}
+                        {page === 'learning' && !labMission && <button type="button" className="fw-quiet" onClick={() => play(goalMission ?? missions[0])}>Play {goalMission?.title ?? 'a savings story'}</button>}
+                        {page === 'portfolio' && <button type="button" className="fw-quiet" onClick={() => navigate('trading')}>Back to Trade Lab</button>}
+                        {labMission && <button type="button" className="fw-quiet" onClick={() => navigate('missions')}>Mission map</button>}
+                      </div>
+                    </div>
+                  )}
+                  <Suspense fallback={<PageLoading label={`Opening ${pageLabel.toLowerCase()}…`} />}>
+                    {page === 'learning' && <LearningView key={`${practiceOwner}:${labMission?.id ?? 'lessons'}`} initialTopicId={labMission?.topic} storageScope={practiceOwner} useInternalScoring={fixtureMode || !user} />}
+                    {page === 'calculator' && <CalculatorView key={`${practiceOwner}:${labMission?.id ?? 'calculator'}`} preset={preset} storageScope={practiceOwner} />}
+                    {page === 'simulation' && <SimulationView key={practiceOwner} storageScope={practiceOwner} />}
+                    {connectedTrading && (page === 'trading' || page === 'portfolio') && <ConnectedTradeView
+                      key={practiceOwner} api={defaultApiClient} accountId={practiceOwner} page={page}
+                      orderTiming={orderTiming} onReflect={() => navigate('portfolio')}
+                    />}
+                    {page === 'trading' && !connectedTrading && orderTiming && <p className="fw-feedback">In historical mode, queue one share and advance the session. Compare the visible close with the opening price on your fill.</p>}
+                    {page === 'trading' && !connectedTrading && <TradingView key={practiceOwner} storageScope={practiceOwner} replay={replay} onReplayChange={captureReplay} onReflect={() => navigate('portfolio')} />}
+                    {page === 'portfolio' && !connectedTrading && shownReplay?.transactions[0] && <LatestTrade fill={shownReplay.transactions[0]} />}
+                    {page === 'portfolio' && !connectedTrading && <PortfolioView
+                      simulation={shownReplay?.simulation}
+                      initialCash={shownReplay ? shownReplay.startingCashCents / 100 : portfolioExample ? 1_000 : 10_000}
+                      cash={shownReplay ? shownReplay.cashCents / 100 : portfolioExample ? 0 : 10_000}
+                      positions={portfolioExample ?? shownReplay?.positions}
+                      equityCurve={shownReplay ? equityHistory : undefined}
+                      realizedPnl={shownReplay ? (
+                        shownReplay.positions.reduce((balance, position) => (
+                          balance + position.quantity * Number(position.cost_basis)
+                        ), (shownReplay.cashCents - shownReplay.startingCashCents) / 100)
+                      ).toFixed(2) : undefined}
+                    />}
+                    {page === 'tutor' && <TutorView onPractice={target => navigate(target, 'all', false, target === 'trading' ? 'order-timing' : undefined)} curriculumOnly />}
+                  </Suspense>
+                </section>
+              )}
+            </div>
           </main>
         </div>
       </div>
